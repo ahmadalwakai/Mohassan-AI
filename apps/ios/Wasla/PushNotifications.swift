@@ -16,7 +16,6 @@ final class PushNotifications: ObservableObject {
         let account: String
     }
 
-    private static let enabledKey = "mohassan.push.enabled"
     private static let cleanupKey = "mohassan.push.tokensForRemoval"
     private let defaults = UserDefaults.standard
     private let center = UNUserNotificationCenter.current()
@@ -28,7 +27,7 @@ final class PushNotifications: ObservableObject {
     private var operation: Task<Void, Never>?
 
     private init() {
-        enabled = UserDefaults.standard.bool(forKey: Self.enabledKey)
+        enabled = PushPreference(UserDefaults.standard).wanted
     }
 
     var systemAllowsNotifications: Bool {
@@ -70,7 +69,13 @@ final class PushNotifications: ObservableObject {
             let updated = await center.notificationSettings()
             guard !requestingPermission else { return }
             settings = updated
-            applySettings()
+            updateEnabled()
+            // On by default: a signed-in phone asks iOS while it is undecided, unless the owner turned alerts off.
+            if let current = session, preference.asksPermission(systemUndecided: updated.authorizationStatus == .notDetermined) {
+                requestPermission(for: current)
+            } else {
+                applySettings()
+            }
         }
     }
 
@@ -89,6 +94,12 @@ final class PushNotifications: ObservableObject {
             return
         }
 
+        // An on is kept even if iOS denies: the switch shows off until iOS allows alerts again.
+        saveEnabled(true)
+        requestPermission(for: current)
+    }
+
+    private func requestPermission(for current: Session) {
         requestingPermission = true
         Task {
             defer { requestingPermission = false }
@@ -101,7 +112,7 @@ final class PushNotifications: ObservableObject {
                 let updated = await center.notificationSettings()
                 guard session?.client === current.client else { return }
                 settings = updated
-                saveEnabled(systemAllowsNotifications)
+                updateEnabled()
                 applySettings()
             } catch {
                 if session?.client === current.client { problem = "تعذّر طلب إذن الإشعارات." }
@@ -142,8 +153,14 @@ final class PushNotifications: ObservableObject {
     }
 
     private func saveEnabled(_ value: Bool) {
-        enabled = value
-        defaults.set(value, forKey: Self.enabledKey)
+        defaults.set(value, forKey: PushPreference.key)
+        updateEnabled()
+    }
+
+    private var preference: PushPreference { PushPreference(defaults) }
+
+    private func updateEnabled() {
+        enabled = preference.showsEnabled(systemDenied: settings?.authorizationStatus == .denied)
     }
 
     private func applySettings() {

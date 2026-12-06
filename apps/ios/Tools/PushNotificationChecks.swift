@@ -83,6 +83,36 @@ enum PushNotificationChecks {
                   "the visible conversation updates in chat only")
         try check(!route.showsForegroundBanner(notificationsEnabled: false, visibleConversationID: nil),
                   "a disabled app shows no foreground banner")
+
+        try check(PushPreference.key == "mohassan.push.enabled",
+                  "the switch keeps the key of earlier builds, so an explicit off survives the update")
+        try check(PushPreference(saved: nil).wanted, "task alerts are on when the owner never chose")
+        try check(PushPreference(saved: true).wanted && !PushPreference(saved: false).wanted,
+                  "a saved choice replaces the default")
+        try check(PushPreference(saved: nil).asksPermission(systemUndecided: true),
+                  "a signed-in phone asks iOS while it is undecided")
+        try check(!PushPreference(saved: nil).asksPermission(systemUndecided: false),
+                  "a decided or denied permission is not asked again")
+        try check(!PushPreference(saved: false).asksPermission(systemUndecided: true),
+                  "an explicit off never asks iOS")
+        try check(PushPreference(saved: nil).showsEnabled(systemDenied: false),
+                  "the switch shows on by default while iOS allows alerts")
+        try check(!PushPreference(saved: nil).showsEnabled(systemDenied: true),
+                  "the switch shows off while iOS denies alerts")
+        try check(!PushPreference(saved: false).showsEnabled(systemDenied: false),
+                  "an explicit off shows off even when iOS allows alerts")
+
+        let suite = "mohassan.push.checks"
+        guard let scratch = UserDefaults(suiteName: suite) else {
+            throw Failure(description: "FAILED: scratch defaults are unavailable")
+        }
+        scratch.removePersistentDomain(forName: suite)
+        defer { scratch.removePersistentDomain(forName: suite) }
+        try check(PushPreference(scratch).saved == nil, "a missing value reads as never chosen, not as off")
+        scratch.set(false, forKey: PushPreference.key)
+        try check(PushPreference(scratch).saved == false, "an explicit off reads back as off")
+        scratch.set(true, forKey: PushPreference.key)
+        try check(PushPreference(scratch).saved == true, "an explicit on reads back as on")
         print("Push notification checks: \(checks) passed")
     }
 }

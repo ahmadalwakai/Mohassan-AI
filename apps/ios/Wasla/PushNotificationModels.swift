@@ -59,3 +59,33 @@ struct PushNotificationRoute: Equatable, Sendable {
         notificationsEnabled && conversationID != visibleConversationID
     }
 }
+
+/// The owner's task alerts switch, saved only when flipped. No saved value means never chosen, so alerts are on;
+/// an explicit off is kept for good. An iOS denial turns the switch off on screen but is never saved as a choice.
+struct PushPreference {
+    /// Builds up to 16 saved the opt-in switch under this key, so an explicit off survives the update.
+    static let key = "mohassan.push.enabled"
+
+    let saved: Bool?
+
+    init(saved: Bool?) {
+        self.saved = saved
+    }
+
+    init(_ defaults: UserDefaults) {
+        // bool(forKey:) reads a missing value as false; object(forKey:) keeps "never chosen" apart from an explicit off.
+        self.init(saved: defaults.object(forKey: Self.key) as? Bool)
+    }
+
+    var wanted: Bool { saved ?? true }
+
+    /// iOS prompts only while its permission is undecided, so asking then never repeats after a denial.
+    func asksPermission(systemUndecided: Bool) -> Bool {
+        wanted && systemUndecided
+    }
+
+    /// The switch shows what will happen: off after an explicit off, or while iOS denies Mohassan's alerts.
+    func showsEnabled(systemDenied: Bool) -> Bool {
+        wanted && !systemDenied
+    }
+}
