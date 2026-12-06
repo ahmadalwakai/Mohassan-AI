@@ -8,19 +8,20 @@ enum Forest {
     private static func pair(_ light: UInt32, _ dark: UInt32) -> Color {
         Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: dark) : UIColor(hex: light) })
     }
-    static let background = pair(0xF7F6F2, 0x141816)
-    static let panel = pair(0xEEEFE9, 0x1A201D)
-    static let surface = pair(0xFFFFFF, 0x212925)
-    static let ink = pair(0x202823, 0xF2F4F0)
-    static let softText = pair(0x53625B, 0xACB9B1)
+    // Warm clay palette (owner's choice 2026-12-06, replacing green), the same values as the web chat and Android.
+    static let background = pair(0xFAF9F6, 0x1E1D1B)
+    static let panel = pair(0xF4F2ED, 0x181715)
+    static let surface = pair(0xFFFFFF, 0x292825)
+    static let ink = pair(0x22201C, 0xEDEBE5)
+    static let softText = pair(0x5E5A52, 0xA6A298)
     static let faint = softText
-    static let line = pair(0xD2DCD5, 0x3A4A42)
-    static let controlBorder = pair(0x78877F, 0x718379)
-    static let soft = pair(0xE8EEE8, 0x26332D)
-    static let accent = pair(0x216852, 0x72CBB0)
-    static let accentSoft = pair(0xDFEEE6, 0x23453A)
-    static let onAccent = pair(0xFFFFFF, 0x10291F)
-    static let alert = pair(0xA33A2C, 0xEE9383)
+    static let line = pair(0xDDD9CF, 0x3A3833)
+    static let controlBorder = pair(0x857F74, 0x7A766C)
+    static let soft = pair(0xEFECE4, 0x2E2C28)
+    static let accent = pair(0xA94C2A, 0xE8916E)
+    static let accentSoft = pair(0xF6E8E1, 0x3E2419)
+    static let onAccent = pair(0xFFFFFF, 0x2A140B)
+    static let alert = pair(0xB3261E, 0xF2B8B5)
 
     static func font(_ style: Font.TextStyle = .body, weight: Font.Weight = .regular) -> Font {
         let name: String
