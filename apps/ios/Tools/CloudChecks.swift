@@ -265,6 +265,25 @@ enum CloudChecks {
         try check(SafeLink.https("https://example.com/a") != nil && SafeLink.https("http://example.com") == nil && SafeLink.https("https://user@example.com") == nil, "only plain https links open")
         try check(ReplyMarkdown.plainText("[موقع](https://example.com) و **مهم**") == "موقع (https://example.com) و مهم", "plain copy keeps titles and addresses")
 
+        // 11. The customer sees the finished result; the raw text returns only with «التفاصيل التقنية».
+        let failed = try conversation("detail-failed-blocked-address").error
+        try check(CustomerText.failureText == "تعذّر إكمال الطلب. حاول مرة أخرى.", "the friendly failure sentence")
+        try check(CustomerText.runFailure(failed, technical: false) == failed, "a run failure in the customer's words stays as the server wrote it")
+        try check(CustomerText.runFailure("بوابة FreeLLMAPI لا تستجيب. راجع «الأدوات المتقدمة».", technical: false) == CustomerText.failureText, "a failure that names the machinery becomes the friendly sentence")
+        try check(CustomerText.runFailure("تعذر الحصول على رد من النموذج (TIMEOUT). أرسل «تابع».", technical: false) == CustomerText.failureText, "a model failure with its code becomes the friendly sentence")
+        try check(CustomerText.runFailure("تعذّر إكمال الرد، ولم يُنفذ أي إجراء. أرسل «تابع» للمحاولة مجددًا.", technical: false)?.contains("«تابع»") == true, "the member wording keeps what to do")
+        try check(CustomerText.runFailure(failed, technical: true) == failed, "technical details show the server's own failure text")
+        try check(CustomerText.runFailure(nil, technical: false) == nil && CustomerText.runFailure(" \n", technical: true) == nil, "no failure text, no failure card")
+        let gateway = message(ServerFault.error(status: 502, data: Data("<html>bad gateway</html>".utf8))) ?? ""
+        try check(CustomerText.message(gateway, technical: false) == CustomerText.failureText, "the status sentence becomes the friendly one")
+        try check(CustomerText.message(gateway, technical: true) == gateway, "technical details keep the status code")
+        try check(CustomerText.message("Invalid email or password", technical: false) == CustomerText.failureText, "a raw English message is not shown")
+        try check(CustomerText.message(WaslaError.storage(-34018).localizedDescription, technical: false) == "تعذّر حفظ الجلسة في سلسلة المفاتيح.", "a system code in brackets is taken out")
+        let reusedText = message(reusedError) ?? ""
+        try check(!reusedText.isEmpty && CustomerText.message(reusedText, technical: false) == reusedText, "the server's Arabic sentence stays as it is")
+        try check(CustomerText.message("الرسالة تتجاوز ٤٬٠٠٠ حرف. اختصرها قبل الإرسال.", technical: false) == "الرسالة تتجاوز ٤٬٠٠٠ حرف. اختصرها قبل الإرسال.", "the app's own Arabic sentence with numbers stays")
+        try check(CustomerText.message("طلب\nبقي نصك في الصندوق.", technical: false) == "طلب\nبقي نصك في الصندوق.", "a two-line refusal keeps its lines")
+
         print("cloud checks passed: \(checks)")
     }
 }

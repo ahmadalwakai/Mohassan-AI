@@ -558,9 +558,11 @@ struct FeedbackButtons: View {
     }
 }
 
-/// Shows the current phase and, when provided, the server's recent steps.
+/// The customer sees one plain live line: a spinner and the server's progress text. With «التفاصيل التقنية» on,
+/// the owner's view returns: the phase icon, the elapsed counter and the server's recent steps.
 struct WorkingSteps: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(CustomerText.technicalDetailsKey) private var technical = false
     let progress: String
     let steps: [String]
     var typing = false
@@ -568,6 +570,31 @@ struct WorkingSteps: View {
     /// When the pill appeared; the counter runs from here.
     @State private var since = Date()
     var body: some View {
+        if technical { detailed } else { plain }
+    }
+
+    /// The single current line, with no step list and no counter.
+    private var plain: some View {
+        HStack(spacing: 10) {
+            ProgressView().controlSize(.small).tint(Forest.accent)
+                .accessibilityHidden(true)
+            Text(progress).font(Forest.font(.subheadline))
+                .fixedSize(horizontal: false, vertical: true)
+                .id(progress)
+                .transition(reduceMotion ? .identity : .opacity)
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: progress)
+        .frame(minHeight: 44)
+        .padding(.horizontal, 13)
+        .padding(.vertical, 3)
+        .foregroundStyle(Forest.softText)
+        .background(Forest.surface, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Forest.line).allowsHitTesting(false))
+        .accessibilityElement(children: .combine)
+    }
+
+    /// The owner's debugging view: the expandable raw steps and the elapsed counter.
+    private var detailed: some View {
         VStack(alignment: .leading, spacing: 9) {
             if steps.isEmpty {
                 status
@@ -692,6 +719,7 @@ struct ActivityLine: View {
 
 struct RootView: View {
     @EnvironmentObject private var store: WaslaStore
+    @AppStorage(CustomerText.technicalDetailsKey) private var technicalDetails = false
     private var errorTitle: String {
         if store.errorMessage?.hasPrefix("تعذّر الوصول إلى الخادم") == true { return "تعذّر الاتصال" }
         return "تعذّر إكمال الإجراء"
@@ -715,7 +743,7 @@ struct RootView: View {
         }
         .alert(errorTitle, isPresented: Binding(get: { store.errorMessage != nil }, set: { if !$0 { store.errorMessage = nil } })) {
             Button("حسنًا", role: .cancel) { store.errorMessage = nil }
-        } message: { Text(store.errorMessage ?? "") }
+        } message: { Text(store.errorMessage.map { CustomerText.message($0, technical: technicalDetails) } ?? "") }
     }
 }
 
@@ -851,6 +879,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AppStorage(AppAppearance.storageKey) private var appearance: AppAppearance = .dark
+    @AppStorage(CustomerText.technicalDetailsKey) private var technicalDetails = false
     @State private var signOutConfirm = false
 
     var body: some View {
@@ -861,8 +890,10 @@ struct SettingsView: View {
                         Card {
                             accountRow("البريد", value: store.email ?? "—", icon: "person.crop.circle")
                             Rectangle().fill(Forest.line).frame(height: 1).accessibilityHidden(true)
-                            accountRow("الخادم", value: store.origin.host ?? "", icon: "server.rack")
-                            Rectangle().fill(Forest.line).frame(height: 1).accessibilityHidden(true)
+                            if technicalDetails {
+                                accountRow("الخادم", value: store.origin.host ?? "", icon: "server.rack")
+                                Rectangle().fill(Forest.line).frame(height: 1).accessibilityHidden(true)
+                            }
                             Button(role: .destructive) { signOutConfirm = true } label: {
                                 HStack(spacing: 12) {
                                     rowIcon("rectangle.portrait.and.arrow.right", alert: true)
@@ -892,11 +923,16 @@ struct SettingsView: View {
                             MonitorSettingsList(onOpenConversation: onOpenConversation)
                         }
                     }
-                    settingsSection("ما يعمل الآن") {
-                        settingsNote(store.capabilities?.localModeText ?? (store.capabilities == nil ? "لم تُقرأ قدرات هذه الجلسة بعد." : "نموذج لغوي متصل، والردود الحرة متاحة."))
+                    settingsSection("متقدّم") {
+                        technicalSettings
+                    }
+                    if technicalDetails {
+                        settingsSection("ما يعمل الآن") {
+                            settingsNote(store.capabilities?.localModeText ?? (store.capabilities == nil ? "لم تُقرأ قدرات هذه الجلسة بعد." : "نموذج لغوي متصل، والردود الحرة متاحة."))
+                        }
                     }
                     settingsSection("حول") {
-                        settingsNote("التطبيق نافذة إلى موحسن على الخادم السحابي، كما في الويب: المحادثات والعقل والأسئلة والموافقات والتحكم بالكمبيوتر تجري هناك. لا يحتاج الهاتف إلى الكمبيوتر ليحادث موحسن.")
+                        settingsNote("موحسن يعمل على الخادم السحابي كما في الويب: محادثاتك وأسئلته وموافقاتك والتحكم بالكمبيوتر تجري هناك. لا يحتاج الهاتف إلى الكمبيوتر ليحادث موحسن.")
                     }
                 }
                 .padding(.horizontal, 22).padding(.vertical, 18)
@@ -941,6 +977,25 @@ struct SettingsView: View {
                 Text(problem).font(Forest.font(.footnote)).foregroundStyle(Forest.alert)
                     .padding(.horizontal, 2)
             }
+        }
+    }
+
+    /// Off by default: the customer sees only the finished result. On, the owner sees the raw steps and errors.
+    private var technicalSettings: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Card {
+                Toggle(isOn: $technicalDetails) {
+                    HStack(spacing: 12) {
+                        rowIcon("wrench.and.screwdriver")
+                        Text("التفاصيل التقنية").font(Forest.font(.subheadline, weight: .medium))
+                    }
+                }
+                .tint(Forest.accent)
+                .frame(minHeight: 44)
+            }
+            Text("تعرض خطوات العمل والأخطاء كما يرسلها الخادم، للتشخيص فقط. أبقها مطفأة للاستخدام العادي.")
+                .font(Forest.font(.footnote)).foregroundStyle(Forest.softText)
+                .lineSpacing(5).padding(.horizontal, 2)
         }
     }
 

@@ -474,6 +474,8 @@ struct ChatView: View {
     @EnvironmentObject private var store: WaslaStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// The owner's switch in Settings; off, the customer sees only the finished result.
+    @AppStorage(CustomerText.technicalDetailsKey) private var technicalDetails = false
     @State private var listShown = false
     @State private var settingsShown = false
     @State private var remoteShown = false
@@ -641,7 +643,8 @@ struct ChatView: View {
                 WorkingSteps(progress: "جارٍ تحميل المحادثة…", steps: [], typing: true)
                     .frame(maxWidth: .infinity).padding(.top, 40)
             } else if store.pending == nil {
-                ChatWelcome(title: "بمَ أساعدك اليوم؟", suggestions: ["خطّط لحملة إعلانية", "لخّص لي موضوعًا", "نظّم مهامي"], note: store.capabilities?.localModeText) { store.draft = $0 }
+                ChatWelcome(title: "بمَ أساعدك اليوم؟", suggestions: ["خطّط لحملة إعلانية", "لخّص لي موضوعًا", "نظّم مهامي"],
+                            note: technicalDetails ? store.capabilities?.localModeText : nil) { store.draft = $0 }
             }
             if let request = store.pending { pendingView(request) }
         }
@@ -739,7 +742,8 @@ struct ChatView: View {
             .id(message.id)
             .transition(reduceMotion ? .identity : .opacity)
         }
-        if let browser = conversation.browser { BrowserLine(browser: browser) { screenShown = true } }
+        // The server's browser is machinery: its page and screenshot show only with «التفاصيل التقنية».
+        if technicalDetails, let browser = conversation.browser { BrowserLine(browser: browser) { screenShown = true } }
         if conversation.working {
             WorkingSteps(progress: conversation.progress ?? "موحسن يعمل…", steps: conversation.steps.map(\.text), typing: conversation.progress == nil)
         }
@@ -781,13 +785,14 @@ struct ChatView: View {
                 .id(monitor.id)
             }
         }
-        if !conversation.working, let error = conversation.error, !error.isEmpty {
+        // The server's raw failure text shows only with «التفاصيل التقنية»; the customer reads one friendly sentence.
+        if !conversation.working, let failure = CustomerText.runFailure(conversation.error, technical: technicalDetails) {
             Card {
                 Label("تعذّر إكمال الرد", systemImage: "exclamationmark.circle")
                     .font(Forest.font(.subheadline, weight: .semibold))
                     .foregroundStyle(Forest.alert)
                     .accessibilityAddTraits(.isHeader)
-                Text(error).font(Forest.font(.subheadline)).foregroundStyle(Forest.ink)
+                Text(failure).font(Forest.font(.subheadline)).foregroundStyle(Forest.ink)
             }
             .id(Self.failureAnchor)
         }
@@ -806,7 +811,7 @@ struct ChatView: View {
         }
         if request.phase == .sending {
             if request.fromComposer || request.attempts > 0 {
-                WorkingSteps(progress: request.attempts > 0 ? "يعيد الإرسال بالمفتاح نفسه…" : "يُرسل إلى موحسن…", steps: [])
+                WorkingSteps(progress: request.attempts > 0 ? (technicalDetails ? "يعيد الإرسال بالمفتاح نفسه…" : "يعيد المحاولة…") : "يُرسل إلى موحسن…", steps: [])
             }
         } else {
             Card {
@@ -818,11 +823,20 @@ struct ChatView: View {
                         .background(Forest.soft, in: RoundedRectangle(cornerRadius: 10))
                 }
                 if !here { Text(request.kind == .create ? "في محادثة جديدة." : "في محادثة أخرى.").font(Forest.font(.caption)).foregroundStyle(Forest.softText) }
-                if let note = request.note, !note.isEmpty { Text(note).font(Forest.font(.footnote)).foregroundStyle(Forest.softText) }
-                Text(store.requestKeys || !request.fromComposer
-                     ? "«أرسل مرة أخرى» آمن: يحمل المفتاح نفسه، فإن كان قد وصل فلن يتكرر."
-                     : "هذا الخادم لا يمنع التكرار بعد. راجع المحادثة قبل أن ترسل مرة أخرى.")
-                    .font(Forest.font(.footnote)).foregroundStyle(Forest.softText)
+                if let note = request.note, !note.isEmpty {
+                    Text(CustomerText.message(note, technical: technicalDetails)).font(Forest.font(.footnote)).foregroundStyle(Forest.softText)
+                }
+                if technicalDetails {
+                    Text(store.requestKeys || !request.fromComposer
+                         ? "«أرسل مرة أخرى» آمن: يحمل المفتاح نفسه، فإن كان قد وصل فلن يتكرر."
+                         : "هذا الخادم لا يمنع التكرار بعد. راجع المحادثة قبل أن ترسل مرة أخرى.")
+                        .font(Forest.font(.footnote)).foregroundStyle(Forest.softText)
+                } else {
+                    Text(store.requestKeys || !request.fromComposer
+                         ? "«أرسل مرة أخرى» آمن: إن كان قد وصل فلن يتكرر."
+                         : "قد يكون وصل. راجع المحادثة قبل أن ترسل مرة أخرى.")
+                        .font(Forest.font(.footnote)).foregroundStyle(Forest.softText)
+                }
                 decisionLayout {
                     Button("أرسل مرة أخرى") { store.resendPending() }.buttonStyle(ForestButton())
                     Button("راجع المحادثة") { Task { await store.checkPending() } }.buttonStyle(ForestButton(prominent: false))
@@ -856,6 +870,7 @@ struct ChatView: View {
             Label("يحتاج موافقتك", systemImage: "checkmark.shield")
                 .font(Forest.font(.headline, weight: .semibold)).accessibilityAddTraits(.isHeader)
             Text(approval.prompt).font(Forest.font(.body))
+            // What is approved stays visible to everyone: an approval must show what it binds to.
             if let target = approval.target, !target.isEmpty { Text("الهدف: \(target)").font(Forest.font(.footnote)) }
             if let consequence = approval.consequence, !consequence.isEmpty { Text("ما سيحدث: \(consequence)").font(Forest.font(.footnote)) }
             if let reversible = approval.reversible { Text(reversible ? "يمكن التراجع عنه." : "لا يمكن التراجع عنه.").font(Forest.font(.footnote)) }
@@ -914,7 +929,7 @@ struct SecureCard: View {
                 }
             }
             if !request.handsOn {
-                Text("تذهب هذه البيانات إلى الموقع مباشرة. لا يراها النموذج ولا تُحفظ.")
+                Text("تذهب هذه البيانات إلى الموقع مباشرة ولا تُحفظ.")
                     .font(Forest.font(.footnote)).foregroundStyle(Forest.softText).lineSpacing(5)
             }
             let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))

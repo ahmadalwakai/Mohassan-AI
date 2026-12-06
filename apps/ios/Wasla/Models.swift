@@ -21,6 +21,41 @@ enum WaslaError: LocalizedError {
     }
 }
 
+/// What the customer reads in place of the server's internal text: the finished result, never the machinery.
+/// The owner's «التفاصيل التقنية» switch in Settings brings the raw steps and errors back; with it on, every
+/// function here returns the raw text unchanged.
+enum CustomerText {
+    /// The Settings switch, kept in UserDefaults through @AppStorage; off by default.
+    static let technicalDetailsKey = "mohassan.settings.technicalDetails"
+    /// The one sentence a failed request shows the customer.
+    static let failureText = "تعذّر إكمال الطلب. حاول مرة أخرى."
+
+    /// Words that name the machinery (gateway, provider, model, server settings): the owner's wording of a failure.
+    /// A member already gets the server's customer wording (model-failure.ts MEMBER_TEXT), which has none of them.
+    static let machinery = #"FreeLLMAPI|Keys|مزود|النموذج|نموذج|الخادم|الأدوات المتقدمة|\([A-Z_]{3,}\)"#
+
+    /// A conversation's failure. The server's own sentence when it is the customer's words (it says what to do: wait,
+    /// send «تابع», shorten the request); the friendly sentence when it names the machinery. With «التفاصيل التقنية»
+    /// on, the raw text. Nil when there is none.
+    static func runFailure(_ raw: String?, technical: Bool) -> String? {
+        guard let raw, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        if technical { return raw }
+        return raw.range(of: machinery, options: .regularExpression) == nil ? message(raw, technical: false) : failureText
+    }
+
+    /// A message for the alert or the unconfirmed-request card. The server's Arabic sentences are already the
+    /// customer's words; internal codes are taken out: a status or system code in brackets, or a message with no
+    /// Arabic in it at all (a raw English error).
+    static func message(_ raw: String, technical: Bool) -> String {
+        if technical { return raw }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let arabic: ClosedRange<UInt32> = 0x0600...0x06FF
+        guard trimmed.unicodeScalars.contains(where: { arabic.contains($0.value) }) else { return failureText }
+        let plain = trimmed.replacingOccurrences(of: #"\s*\(-?\d+\)"#, with: "", options: .regularExpression)
+        return plain == "تعذّر إكمال الطلب." ? failureText : plain
+    }
+}
+
 /// An https address that is safe to open: no credentials, backslashes or control characters.
 /// The links in Mohassan's replies open only through this check.
 enum SafeLink {
