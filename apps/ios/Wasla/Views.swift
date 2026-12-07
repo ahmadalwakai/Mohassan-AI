@@ -941,9 +941,7 @@ struct SettingsView: View {
                         }
                     }
                     settingsSection("حول") {
-                        settingsNote(store.isOwner
-                            ? "موحسن يعمل على الخادم السحابي كما في الويب: محادثاتك وأسئلته وموافقاتك والتحكم بالكمبيوتر تجري هناك. لا يحتاج الهاتف إلى الكمبيوتر ليحادث موحسن."
-                            : "موحسن يعمل على الخادم السحابي كما في الويب: محادثاتك وأسئلته وموافقاتك تجري هناك.")
+                        settingsNote("موحسن يعمل على الخادم السحابي كما في الويب: محادثاتك وأسئلته وموافقاتك تجري هناك.")
                     }
                 }
                 .padding(.horizontal, 22).padding(.vertical, 18)
@@ -953,7 +951,7 @@ struct SettingsView: View {
             .forestSheetChrome("الإعدادات") { dismiss() }
             .confirmationDialog("تسجيل الخروج من هذا الهاتف؟", isPresented: $signOutConfirm, titleVisibility: .visible) {
                 Button("تسجيل الخروج", role: .destructive) { Task { await store.signOut() } }
-            } message: { Text(store.isOwner ? "تبقى محادثاتك على الخادم. ويتوقف أي تحكم بالكمبيوتر من هذا الهاتف." : "تبقى محادثاتك على الخادم.") }
+            } message: { Text("تبقى محادثاتك على الخادم.") }
         }
         .environment(\.layoutDirection, .rightToLeft)
     }
@@ -1111,185 +1109,34 @@ struct SettingsView: View {
     }
 }
 
-/// Remote control of the Windows app on the owner's PC: one switch, the PC's state in the owner's words, and
-/// while it is on, the allowed window live with taps, typing, keys and scrolling. Mohassan can use the same
-/// grant when the owner asks it in this phone's chat.
-struct RemoteControlView: View {
-    @EnvironmentObject private var store: WaslaStore
+/// The one switch for chatting with the owner's own computer from the phone. The feature is not built yet, so the
+/// switch is off and cannot be turned on; the screen says so plainly and offers no pairing or control.
+struct DeviceChatView: View {
     @Environment(\.dismiss) private var dismiss
-    @State private var stopConfirm = false
-    @State private var typed = ""
-    @State private var rightClick = false
-    @FocusState private var typing: Bool
-
-    private var readiness: RemoteReadiness? { store.remote }
-    private var switchEnabled: Bool { !store.remoteBusy && (store.remoteWanted || readiness?.canTurnOn == true) }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Card {
-                        Toggle(isOn: Binding(get: { store.remoteWanted }, set: { store.setRemote($0) })) {
+                        Toggle(isOn: .constant(false)) {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text("التحكم عن بُعد بتطبيق Windows").font(Forest.font(.headline, weight: .semibold))
-                                Text(readiness?.title ?? (store.windowsProblem == nil ? "جارٍ قراءة حالة الكمبيوتر…" : "تعذّرت قراءة حالة الكمبيوتر"))
-                                    .font(Forest.font(.footnote)).foregroundStyle(store.remoteWanted ? Forest.accent : Forest.softText)
+                                Text("المحادثة على جهازي").font(Forest.font(.headline, weight: .semibold))
+                                Text("قريبًا").font(Forest.font(.footnote)).foregroundStyle(Forest.softText)
                             }
                         }
                         .tint(Forest.accent)
-                        .disabled(!switchEnabled)
-                        if store.remoteBusy {
-                            ProgressView().tint(Forest.accent).frame(maxWidth: .infinity)
-                                .accessibilityLabel("جارٍ تحديث حالة التحكم بالكمبيوتر")
-                        }
-                        if let readiness, !readiness.advice.isEmpty { Text(readiness.advice).foregroundStyle(Forest.softText) }
-                        if let problem = store.windowsProblem { Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(Forest.alert) }
-                        if let note = store.remoteNote { Text(note).foregroundStyle(Forest.alert) }
+                        .disabled(true)
+                        Text("هذه الميزة غير متاحة بعد.").font(Forest.font(.footnote)).foregroundStyle(Forest.softText)
                     }
-                    .font(Forest.font(.footnote)).lineSpacing(5)
-                    if readiness == .noDevice { pairingCard }
-                    if store.remoteWanted {
-                        screenCard
-                        controlsCard
-                    }
-                    if store.remoteWanted || readiness?.on == true {
-                        Button("إيقاف كامل (STOP)", role: .destructive) { stopConfirm = true }
-                            .buttonStyle(ForestButton(prominent: false))
-                    }
-                    Text("حين يكون المفتاح مشغّلًا يستطيع موحسن أيضًا رؤية النافذة المسموحة والتحكم بها عندما تطلب ذلك في محادثة هذا الهاتف. السماح نفسه يبقى بيدك على الكمبيوتر في Mohassan Companion، وقفل الكمبيوتر يوقف كل شيء.")
-                        .font(Forest.font(.footnote)).foregroundStyle(Forest.softText).lineSpacing(5)
                 }
                 .padding(.horizontal, 22).padding(.vertical, 18)
                 .frame(maxWidth: 620).frame(maxWidth: .infinity)
             }
-            .scrollDismissesKeyboard(.interactively)
             .background(Forest.background)
             .forestSheetChrome("الكمبيوتر") { dismiss() }
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button { Task { await store.loadWindows() } } label: {
-                        Image(systemName: "arrow.clockwise").font(.system(size: 16, weight: .medium))
-                            .frame(width: 44, height: 44).contentShape(Rectangle())
-                    }
-                    .disabled(store.remoteBusy).accessibilityLabel("تحديث حالة الكمبيوتر")
-                }
-            }
-            .refreshable { await store.loadWindows() }
-            .task { await store.loadWindows() }
-            .onAppear { store.remoteScreenOpened() }
-            .onDisappear { store.remoteScreenClosed() }
-            .confirmationDialog("إيقاف كل شيء على الكمبيوتر؟", isPresented: $stopConfirm, titleVisibility: .visible) {
-                Button("أوقف كل شيء", role: .destructive) { Task { await store.stopRemoteCompletely() } }
-            } message: { Text("يتوقف التحكم والمشاهدة فورًا، ويلزم سماح جديد في Mohassan Companion على الكمبيوتر قبل التحكم مرة أخرى.") }
         }
         .environment(\.layoutDirection, .rightToLeft)
-    }
-
-    private var pairingCard: some View {
-        Card {
-            Label("ربط كمبيوتر", systemImage: "link").font(Forest.font(.headline, weight: .semibold))
-                .accessibilityAddTraits(.isHeader)
-            if let pairing = store.pairing {
-                Text(pairing.code).font(.system(.title3, design: .monospaced)).textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .center).environment(\.layoutDirection, .leftToRight)
-                Button { UIPasteboard.general.string = pairing.code } label: { Label("نسخ الرمز", systemImage: "doc.on.doc") }
-                    .buttonStyle(ForestButton(prominent: false))
-                Text("في Mohassan Companion على الكمبيوتر ألصق الرمز في «رمز الربط من مساحة العمل (دقيقتان)» ثم اضغط «ربط الجهاز محليًا». ينتهي الرمز خلال دقيقتين.")
-                    .foregroundStyle(Forest.softText)
-            } else {
-                Text("يلزم برنامج Mohassan Companion على الكمبيوتر. أنشئ رمزًا هنا، ثم ألصقه فيه.").foregroundStyle(Forest.softText)
-                Button { Task { await store.pairWindows() } } label: { Label("أنشئ رمز ربط", systemImage: "key") }
-                    .buttonStyle(ForestButton()).disabled(store.remoteBusy)
-            }
-        }
-        .font(Forest.font(.footnote)).lineSpacing(5)
-    }
-
-    private var screenCard: some View {
-        Card {
-            if let frame = store.remoteFrame {
-                GeometryReader { geometry in
-                    Image(uiImage: frame).resizable().scaledToFit()
-                        .frame(width: geometry.size.width, height: geometry.size.height)
-                        .contentShape(Rectangle())
-                        .onTapGesture(coordinateSpace: .local) { location in
-                            let width = max(geometry.size.width, 1), height = max(geometry.size.height, 1)
-                            store.remoteAct(.click(x: Double(location.x / width), y: Double(location.y / height), right: rightClick))
-                        }
-                }
-                .aspectRatio(frame.size.width / max(frame.size.height, 1), contentMode: .fit)
-                .background(Color.black)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .environment(\.layoutDirection, .leftToRight)
-                .accessibilityLabel("صورة حديثة من النافذة المسموحة على الكمبيوتر. المس مكانًا للنقر عليه.")
-                if let at = store.remoteFrameAt {
-                    Text("آخر صورة \(at.formatted(date: .omitted, time: .standard))")
-                        .font(Forest.font(.caption)).foregroundStyle(Forest.softText)
-                }
-            } else {
-                ProgressView("تحميل الشاشة…").frame(maxWidth: .infinity, minHeight: 160)
-                    .font(Forest.font(.footnote)).tint(Forest.accent).foregroundStyle(Forest.softText)
-            }
-        }
-    }
-
-    private var controlsCard: some View {
-        Card {
-            Picker("نوع النقرة", selection: $rightClick) {
-                Text("نقرة يسرى").tag(false)
-                Text("نقرة يمنى").tag(true)
-            }
-            .pickerStyle(.segmented)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) { scrollButtons }
-                VStack(spacing: 8) { scrollButtons }
-            }
-            .buttonStyle(ForestButton(prominent: false))
-            Text("نص يُكتب على الكمبيوتر (حتى ١٢٠ حرفًا)").font(Forest.font(.footnote)).foregroundStyle(Forest.softText)
-                .accessibilityHidden(true)
-            TextField("", text: $typed)
-                .focused($typing).submitLabel(.send).onSubmit { sendTyped() }
-                .forestInput(focused: typing)
-                .accessibilityLabel("نص يُكتب على الكمبيوتر، حتى مئة وعشرين حرفًا")
-            Button("اكتب على الكمبيوتر") { sendTyped() }
-            .buttonStyle(ForestButton()).disabled(!WindowsAction.textFits(typed))
-            HStack(spacing: 8) {
-                key("Enter", "Enter", spoken: "مفتاح الإدخال")
-                key("⌫", "Backspace", spoken: "حذف الحرف السابق")
-                key("Tab", "Tab", spoken: "مفتاح الجدولة")
-                key("Esc", "Escape", spoken: "مفتاح الهروب")
-            }
-            .environment(\.layoutDirection, .leftToRight)
-            HStack(spacing: 8) {
-                key("←", "ArrowLeft", spoken: "السهم الأيسر")
-                key("↑", "ArrowUp", spoken: "السهم الأعلى")
-                key("↓", "ArrowDown", spoken: "السهم الأسفل")
-                key("→", "ArrowRight", spoken: "السهم الأيمن")
-            }
-            .environment(\.layoutDirection, .leftToRight)
-        }
-    }
-
-    @ViewBuilder private var scrollButtons: some View {
-        Button("تمرير لأعلى") { store.remoteAct(.scroll(3)) }
-        Button("تمرير لأسفل") { store.remoteAct(.scroll(-3)) }
-    }
-
-    private func sendTyped() {
-        guard WindowsAction.textFits(typed) else { return }
-        typing = false
-        store.remoteAct(.text(typed))
-        typed = ""
-    }
-
-    private func key(_ title: String, _ name: String, spoken: String) -> some View {
-        Button { store.remoteAct(.key(name)) } label: {
-            Text(title).font(.system(.footnote, design: .monospaced)).foregroundStyle(Forest.ink)
-                .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
-                .background(Forest.soft, in: RoundedRectangle(cornerRadius: 12))
-        }
-        .buttonStyle(.plain).accessibilityLabel(spoken)
     }
 }
 

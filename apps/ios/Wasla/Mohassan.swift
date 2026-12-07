@@ -478,7 +478,7 @@ struct ChatView: View {
     @AppStorage(CustomerText.technicalDetailsKey) private var technicalDetails = false
     @State private var listShown = false
     @State private var settingsShown = false
-    @State private var remoteShown = false
+    @State private var deviceShown = false
     @State private var screenShown = false
     @State private var approveConfirm = false
     @State private var dropConfirm = false
@@ -489,7 +489,7 @@ struct ChatView: View {
     private static let failureAnchor = "run-failure"
 
     private var visibleConversationID: String? {
-        guard !listShown, !settingsShown, !remoteShown, !screenShown, browsing == nil,
+        guard !listShown, !settingsShown, !deviceShown, !screenShown, browsing == nil,
               !approveConfirm, !dropConfirm else { return nil }
         return store.conversation?.id
     }
@@ -542,7 +542,7 @@ struct ChatView: View {
                 openConversation(id)
             }
         }
-        .sheet(isPresented: $remoteShown) { RemoteControlView() }
+        .sheet(isPresented: $deviceShown) { DeviceChatView() }
         .sheet(isPresented: $screenShown) { BrowserScreenView() }
         .sheet(item: $browsing) { SafariView(url: $0.url).ignoresSafeArea() }
         .confirmationDialog("ترك هذا الطلب؟", isPresented: $dropConfirm, titleVisibility: .visible) {
@@ -584,11 +584,7 @@ struct ChatView: View {
                 if typeSize.isAccessibilitySize { Spacer(minLength: 0) }
                 else { chatTitle.frame(maxWidth: .infinity) }
 
-                if store.isOwner {
-                    barButton(store.remoteWanted ? "desktopcomputer.and.arrow.down" : "desktopcomputer",
-                              label: store.remoteWanted ? "التحكم بالكمبيوتر مفعّل" : "التحكم بالكمبيوتر",
-                              highlighted: store.remoteWanted) { remoteShown = true }
-                }
+                barButton("desktopcomputer", label: "المحادثة على جهازي") { deviceShown = true }
                 barButton("gearshape", label: "الإعدادات") { settingsShown = true }
             }
             .padding(.horizontal, 12)
@@ -667,7 +663,7 @@ struct ChatView: View {
         openingConversation = loadingID
         listShown = false
         settingsShown = false
-        remoteShown = false
+        deviceShown = false
         screenShown = false
         browsing = nil
         approveConfirm = false

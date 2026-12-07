@@ -207,55 +207,6 @@ enum CloudChecks {
         try check(restored == saved && restored.body == photo.body, "an unconfirmed request survives a restart byte for byte")
         try check(saved.resendable() && !saved.resendable(now: saved.createdAt.addingTimeInterval(13 * 3600)), "only a young request goes again by itself")
 
-        // 9. Windows remote control: the switch's states from real replies.
-        let empty = try load("windows-empty", as: WindowsOverview.self).body
-        try check(RemoteReadiness.of(empty) == .noDevice, "no PC linked")
-        let viewOnly = try load("windows-view-only", as: WindowsOverview.self).body
-        try check(RemoteReadiness.of(viewOnly) == .needsLocalControl("Office PC") && !RemoteReadiness.of(viewOnly).canTurnOn, "view allowed, control not")
-        let notAllowed = try responseBody("error-windows-control-not-allowed")
-        try check(code(ServerFault.error(status: notAllowed.status, data: notAllowed.data)) == "WINDOWS_LOCAL_CONSENT_REQUIRED", "control without local consent is refused")
-        let ready = try load("windows-ready", as: WindowsOverview.self).body
-        guard case .ready(let device) = RemoteReadiness.of(ready) else { throw CheckFailure(description: "FAILED: the allowed PC is ready") }
-        try check(device.name == "Office PC" && RemoteReadiness.of(ready).canTurnOn && !RemoteReadiness.of(ready).on, "ready turns on")
-        guard let state = device.state, let target = state.target else { throw CheckFailure(description: "FAILED: ready PC has a target") }
-        let grantBody = WindowsGrantRequest(scope: "control", durationSeconds: 120, targetKey: target.key, approvalNonce: state.approvalNonce)
-        try check(try dictionary(try sorted(grantBody)) == (try requestBody("windows-grant")), "grant body matches the recorded request")
-        let grant = try load("windows-grant", as: WindowsGrant.self).body
-        try check(grant.controls && grant.expiry != nil, "grant read with its expiry")
-        let active = try load("windows-active", as: WindowsOverview.self).body
-        guard case .active(_, let held) = RemoteReadiness.of(active) else { throw CheckFailure(description: "FAILED: the granted PC is active") }
-        try check(held == grant && RemoteReadiness.of(active).on, "this session's grant shows as on")
-        let frame = try load("windows-frame", as: WindowsFrameReply.self).body
-        try check(frame.frame.imageData != nil && UUID(uuidString: frame.frame.id) != nil && frame.grant == grant, "frame is a JPEG under this grant")
-        try check(WindowsFrame(id: frame.frame.id, targetKey: target.key, capturedAt: frame.frame.capturedAt, width: 1, height: 1, jpeg: "aGVsbG8gd29ybGQ=").imageData == nil, "a non-JPEG frame is refused")
-        let actionBody = try requestBody("windows-action")
-        guard let recordedAction = actionBody["action"] as? NSDictionary else { throw CheckFailure(description: "FAILED: recorded action") }
-        try check(try dictionary(try sorted(WindowsAction.click(x: 0.5, y: 0.25, right: false))) == recordedAction, "click matches the recorded action")
-        try check(try load("windows-action", as: WindowsActionReply.self).body.status == "queued", "action is queued")
-        try check(String(data: try sorted(WindowsAction.click(x: 1.4, y: -0.2, right: true)), encoding: .utf8) == #"{"button":"right","type":"click","x":1,"y":0}"#, "click clamps to the frame")
-        try check(String(data: try sorted(WindowsAction.scroll(9)), encoding: .utf8) == #"{"delta":3,"type":"scroll"}"#, "scroll clamps to 3")
-        try check(String(data: try sorted(WindowsAction.key("Enter")), encoding: .utf8) == #"{"key":"Enter","type":"key"}"#, "key shape")
-        try check(String(data: try sorted(WindowsAction.text("مرحبا")), encoding: .utf8) == #"{"text":"مرحبا","type":"text"}"#, "text shape")
-        try check(WindowsAction.textFits("a") && WindowsAction.textFits(String(repeating: "ب", count: 120)) && !WindowsAction.textFits("") &&
-                  !WindowsAction.textFits(String(repeating: "ب", count: 121)) && !WindowsAction.textFits("a\nb"), "text limits match the server")
-        try check(try load("windows-stop", as: OkReply.self).body.ok == true, "stop answers ok")
-        try check(try load("windows-stopped", as: WindowsOverview.self).body.devices.first?.grant == nil, "after STOP the session holds no grant")
-        let frameGone = try responseBody("error-windows-frame")
-        try check(code(ServerFault.error(status: frameGone.status, data: frameGone.data)) == "WINDOWS_FRAME_UNAVAILABLE", "no frame without a grant")
-        let pairing = try load("windows-pairing", as: WindowsPairing.self).body
-        try check(pairing.code.count == 16 && pairing.code.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") } && WindowsClock.date(pairing.expiresAt) != nil, "pairing code is 16 characters with an expiry")
-        try check(RemoteReadiness.of(WindowsOverview(enabled: false, devices: ready.devices)) == .disabled, "a server with Windows control off")
-        let offline = WindowsDevice(id: device.id, name: "Home PC", revoked: false, online: false, lastSeenAt: nil, state: device.state, grant: nil)
-        try check(RemoteReadiness.of(WindowsOverview(enabled: true, devices: [offline])) == .offline("Home PC"), "an offline PC")
-        let locked = WindowsDevice(id: device.id, name: "Home PC", revoked: false, online: true, lastSeenAt: nil,
-                                   state: WindowsState(approvalNonce: state.approvalNonce, safeDesktop: false, localView: true, localControl: true, target: target, status: ""), grant: nil)
-        try check(RemoteReadiness.of(WindowsOverview(enabled: true, devices: [locked])) == .unsafe("Home PC"), "a locked PC")
-        let revoked = WindowsDevice(id: device.id, name: "Old", revoked: true, online: true, lastSeenAt: nil, state: device.state, grant: nil)
-        try check(RemoteReadiness.of(WindowsOverview(enabled: true, devices: [revoked])) == .noDevice, "a revoked PC is not linked")
-        let second = WindowsDevice(id: UUID().uuidString.lowercased(), name: "Second", revoked: false, online: true, lastSeenAt: nil, state: device.state, grant: nil)
-        try check(RemoteReadiness.device(in: WindowsOverview(enabled: true, devices: [second, device]), preferred: device.id)?.name == "Office PC", "the PC used last stays chosen")
-        try check(RemoteReadiness.device(in: WindowsOverview(enabled: true, devices: [offline, second]), preferred: nil)?.name == "Second", "else the first PC online")
-
         // 10. Replies render Markdown; only https links open.
         let blocks = ReplyMarkdown.blocks("# عنوان\n\n- أ\n- ب\n\n> اقتباس\n\n```\ncode\n```\nنص **عريض**")
         try check(blocks.count == 5 && blocks.first == .heading("عنوان") && blocks[1] == .list(ordered: false, items: ["أ", "ب"]), "markdown blocks")
