@@ -40,6 +40,10 @@ final class WaslaStore: ObservableObject {
     var watchID = 0
     var chatEpoch = 0
 
+    /// The account's role (GET /api/access). Computer control and reply ratings are the owner's; the server refuses them to
+    /// members, so they are not shown to them. The last known role is kept so the owner's buttons do not blink at launch.
+    @Published private(set) var isOwner = UserDefaults.standard.bool(forKey: "mohassan.account.owner")
+
     // Smart monitors. The server owns the schedule and observations.
     @Published var monitorListCapability = false
     @Published private(set) var accountMonitors: [MonitorCard]?
@@ -70,7 +74,28 @@ final class WaslaStore: ObservableObject {
     private let defaults = UserDefaults.standard
     private let emailKey = "mohassan.account.email"
 
+    private let ownerKey = "mohassan.account.owner"
+
     var signedIn: Bool { account == .signedIn }
+
+    /// Reads the account's role; a failed read keeps the last known one. Only the owner's PC state is read.
+    func loadAccess() async {
+        struct Access: Decodable { let role: String? }
+        guard let client else { return }
+        let epoch = sessionEpoch
+        do {
+            let access: Access = try await client.get("/api/access")
+            guard epoch == sessionEpoch, signedIn else { return }
+            isOwner = access.role == "owner"
+            defaults.set(isOwner, forKey: ownerKey)
+        } catch {
+            // A late reply of an earlier session must not end the current one.
+            guard epoch == sessionEpoch else { return }
+            if let failure = error as? WaslaError, case .signedOut = failure { show(failure); return }
+        }
+        guard epoch == sessionEpoch, signedIn, isOwner else { return }
+        await loadWindows()
+    }
 
     func start() async {
         defer { if !signedIn { pendingPushRoute = nil } }
@@ -85,10 +110,10 @@ final class WaslaStore: ObservableObject {
             account = .signedIn
             pushNotifications.connect(signedInClient, email: email)
             restorePending()
+            Task { await self.loadAccess() }
             await loadChatList()
             guard signedIn else { return }
             resumePending()
-            Task { await self.loadWindows() }
             Task { await self.checkImages() }
         } catch {
             account = .signedOut
@@ -110,11 +135,13 @@ final class WaslaStore: ObservableObject {
             let shown = reply.user?.email ?? address
             email = shown
             defaults.set(shown, forKey: emailKey)
+            isOwner = false
+            defaults.removeObject(forKey: ownerKey)
             account = .signedIn
             pushNotifications.connect(signedInClient, email: email)
+            Task { await self.loadAccess() }
             await loadChatList()
             guard signedIn else { return }
-            Task { await self.loadWindows() }
             Task { await self.checkImages() }
         } catch { show(error) }
     }
@@ -154,6 +181,8 @@ final class WaslaStore: ObservableObject {
         windows = nil; windowsProblem = nil; remoteWanted = false; remoteBusy = false; remoteDeviceID = nil
         remoteFrame = nil; remoteFrameAt = nil; remoteFrameID = nil; remoteGrantID = nil; remoteNote = nil; pairing = nil
         defaults.removeObject(forKey: emailKey)
+        defaults.removeObject(forKey: ownerKey)
+        isOwner = false
         email = nil
         Task { try? await SessionVault.shared.delete() }
     }
@@ -163,7 +192,9 @@ final class WaslaStore: ObservableObject {
         guard signedIn else { return }
         if active { pushNotifications.refreshSettings() }
         chatSceneChanged(active: active)
-        remoteSceneChanged(active: active)
+        // Computer control runs only for the owner; an inactive scene always stops it.
+        if isOwner || !active { remoteSceneChanged(active: active) }
+        else { Task { await self.loadAccess() } }
     }
 
     func show(_ error: Error) {

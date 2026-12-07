@@ -524,7 +524,12 @@ struct FeedbackButtons: View {
     @State private var sent = false
     @State private var busy = false
 
+    /// Ratings are the owner's: the server refuses them to members.
     var body: some View {
+        if store.isOwner { ratingMenu }
+    }
+
+    private var ratingMenu: some View {
         Menu {
             Button("مفيد") { rate("useful") }
             Button("خطأ") { rate("wrong") }
@@ -840,6 +845,9 @@ struct SignInView: View {
                         }
                     }
                     .buttonStyle(ForestButton()).disabled(!ready)
+                    Text("الحسابات بالدعوة: إذا ما عندك حساب، اطلب رابط دعوة من صاحب مساحة العمل وافتحه بالمتصفح، ثم ادخل هنا بنفس البريد وكلمة المرور.")
+                        .font(Forest.font(.footnote)).foregroundStyle(Forest.softText)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text(store.origin.host ?? "").font(Forest.font(.footnote)).foregroundStyle(Forest.softText)
                         .frame(maxWidth: .infinity, alignment: .center).environment(\.layoutDirection, .leftToRight)
                 }
@@ -933,7 +941,9 @@ struct SettingsView: View {
                         }
                     }
                     settingsSection("حول") {
-                        settingsNote("موحسن يعمل على الخادم السحابي كما في الويب: محادثاتك وأسئلته وموافقاتك والتحكم بالكمبيوتر تجري هناك. لا يحتاج الهاتف إلى الكمبيوتر ليحادث موحسن.")
+                        settingsNote(store.isOwner
+                            ? "موحسن يعمل على الخادم السحابي كما في الويب: محادثاتك وأسئلته وموافقاتك والتحكم بالكمبيوتر تجري هناك. لا يحتاج الهاتف إلى الكمبيوتر ليحادث موحسن."
+                            : "موحسن يعمل على الخادم السحابي كما في الويب: محادثاتك وأسئلته وموافقاتك تجري هناك.")
                     }
                 }
                 .padding(.horizontal, 22).padding(.vertical, 18)
@@ -943,7 +953,7 @@ struct SettingsView: View {
             .forestSheetChrome("الإعدادات") { dismiss() }
             .confirmationDialog("تسجيل الخروج من هذا الهاتف؟", isPresented: $signOutConfirm, titleVisibility: .visible) {
                 Button("تسجيل الخروج", role: .destructive) { Task { await store.signOut() } }
-            } message: { Text("تبقى محادثاتك على الخادم. ويتوقف أي تحكم بالكمبيوتر من هذا الهاتف.") }
+            } message: { Text(store.isOwner ? "تبقى محادثاتك على الخادم. ويتوقف أي تحكم بالكمبيوتر من هذا الهاتف." : "تبقى محادثاتك على الخادم.") }
         }
         .environment(\.layoutDirection, .rightToLeft)
     }

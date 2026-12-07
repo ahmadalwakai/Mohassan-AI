@@ -584,9 +584,11 @@ struct ChatView: View {
                 if typeSize.isAccessibilitySize { Spacer(minLength: 0) }
                 else { chatTitle.frame(maxWidth: .infinity) }
 
-                barButton(store.remoteWanted ? "desktopcomputer.and.arrow.down" : "desktopcomputer",
-                          label: store.remoteWanted ? "التحكم بالكمبيوتر مفعّل" : "التحكم بالكمبيوتر",
-                          highlighted: store.remoteWanted) { remoteShown = true }
+                if store.isOwner {
+                    barButton(store.remoteWanted ? "desktopcomputer.and.arrow.down" : "desktopcomputer",
+                              label: store.remoteWanted ? "التحكم بالكمبيوتر مفعّل" : "التحكم بالكمبيوتر",
+                              highlighted: store.remoteWanted) { remoteShown = true }
+                }
                 barButton("gearshape", label: "الإعدادات") { settingsShown = true }
             }
             .padding(.horizontal, 12)
