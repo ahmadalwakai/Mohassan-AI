@@ -273,7 +273,7 @@ struct ChatCapabilities: Decodable, Equatable {
     static let labels: [String: String] = [
         "computation": "الحساب", "web": "البحث في الويب", "browser": "فتح الصفحات وقراءتها", "memory": "الذاكرة", "knowledge": "مستنداتك المحفوظة",
         "documents": "ملفات PDF", "sites": "بناء المواقع", "skills": "المهارات المفعّلة", "planner": "تخطيط الأسبوع", "letters": "قوالب الرسائل",
-        "imageReading": "قراءة النص في الصور", "ads": "إعلانات Google", "pc": "التحكم بالكمبيوتر",
+        "imageReading": "قراءة النص في الصور", "ads": "إعلانات Google",
     ]
     /// The web's banner when no language model is connected; nil when one is.
     var localModeText: String? {
