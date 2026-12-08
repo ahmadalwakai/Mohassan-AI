@@ -543,6 +543,7 @@ struct ChatView: View {
             }
         }
         .sheet(isPresented: $deviceShown) { DeviceChatView() }
+        .onChange(of: store.isOwner) { _, owner in if !owner { deviceShown = false } }
         .sheet(isPresented: $screenShown) { BrowserScreenView() }
         .sheet(item: $browsing) { SafariView(url: $0.url).ignoresSafeArea() }
         .confirmationDialog("ترك هذا الطلب؟", isPresented: $dropConfirm, titleVisibility: .visible) {
@@ -584,7 +585,10 @@ struct ChatView: View {
                 if typeSize.isAccessibilitySize { Spacer(minLength: 0) }
                 else { chatTitle.frame(maxWidth: .infinity) }
 
-                barButton("desktopcomputer", label: "المحادثة على جهازي") { deviceShown = true }
+                // The computer is the owner's only; the server refuses it to members.
+                if store.isOwner {
+                    barButton("desktopcomputer", label: "المحادثة على جهازي") { deviceShown = true }
+                }
                 barButton("gearshape", label: "الإعدادات") { settingsShown = true }
             }
             .padding(.horizontal, 12)

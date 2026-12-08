@@ -472,6 +472,76 @@ enum FieldAnswers {
     }
 }
 
+// MARK: - The owner's PC agent (/api/pc-agent)
+// apps/server/src/pc-agent.ts: the server only relays; the model is called and the commands run on the owner's PC.
+// Statuses stay strings and everything not needed to show a request is optional, so a newer server stays readable.
+
+struct PcAgentDevice: Decodable, Equatable {
+    let name: String?
+    let online: Bool?
+}
+struct PcAgentStep: Decodable, Equatable {
+    let command: String
+    /// nil: still running, or ended without an exit code (stopped or timed out).
+    let exitCode: Int?
+    let output: String?
+    let timedOut: Bool?
+}
+struct PcAgentRequest: Decodable, Equatable, Identifiable {
+    let id: String
+    let text: String
+    let status: String
+    let answer: String?
+    let stepCount: Int?
+    /// Only the single-request reads carry the commands.
+    let steps: [PcAgentStep]?
+
+    var running: Bool { status == "running" }
+    var active: Bool { status == "queued" || running }
+    var title: String {
+        switch status {
+        case "queued": return "بانتظار الكمبيوتر"
+        case "running": return "يعمل الآن"
+        case "done": return "اكتمل"
+        case "failed": return "تعذّر الإكمال"
+        case "stopped": return "أُوقف"
+        case "expired": return "انتهت المهلة"
+        default: return "حالة غير معروفة"
+        }
+    }
+}
+/// What the screen says about the PC, in this order of precedence.
+enum PcAgentPhase: Equatable { case unavailable, notSetUp, off, away, working, ready }
+struct PcAgentStatus: Decodable, Equatable {
+    let available: Bool?
+    var on: Bool
+    let device: PcAgentDevice?
+    /// Newest first.
+    var requests: [PcAgentRequest]
+
+    var phase: PcAgentPhase {
+        if available == false { return .unavailable }
+        guard let device else { return .notSetUp }
+        if !on { return .off }
+        if device.online != true { return .away }
+        return requests.contains(where: { $0.active }) ? .working : .ready
+    }
+    /// The request the screen opens: the one the owner chose, else the running one, else the newest.
+    func focus(_ chosen: String?) -> String? {
+        if let chosen, requests.contains(where: { $0.id == chosen }) { return chosen }
+        return (requests.first(where: { $0.running }) ?? requests.first)?.id
+    }
+}
+struct PcAgentSwitch: Codable { let on: Bool }
+/// The server runs one request per id: sending the very same id and text again never runs it twice.
+/// The server refuses any other field.
+struct PcAgentSubmit: Encodable, Equatable {
+    /// PC_AGENT_LIMITS.request, counted as the server counts it (UTF-16 units).
+    static let limit = 4_000
+    let id: String
+    let text: String
+}
+
 // MARK: - Reply text: the web's Markdown subset (apps/web/components/markdown.tsx)
 
 /// Headings, lists, quotes, fenced code, pipe tables, bold, inline code and links in a chat reply.
