@@ -13,6 +13,10 @@ extension WaslaStore {
     var asking: Bool { conversation?.fieldsQuestion != nil }
     /// A changing request is on its way or not settled: nothing new is sent until it is.
     var busy: Bool { sending || pending != nil }
+    /// The open conversation runs on the computer; the server refuses images there.
+    var remoteChat: Bool { conversation?.remote == true }
+    /// The photos the next message takes. In a conversation on the computer they stay behind for another chat.
+    var sendableAttachments: [ChatAttachment] { remoteChat ? [] : attachments }
 
     private static let pendingKey = "mohassan.chat.pending"
     static let maxImages = 4
@@ -101,7 +105,7 @@ extension WaslaStore {
     @discardableResult
     func send() -> Bool {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let photos = attachments
+        let photos = sendableAttachments
         guard signedIn, !busy, !uploading, !asking, !text.isEmpty || !photos.isEmpty else { return false }
         guard Self.textFits(text) else { errorMessage = "الرسالة تتجاوز ٤٬٠٠٠ حرف. اختصرها قبل الإرسال."; return false }
         let ids: [String]? = photos.isEmpty ? nil : photos.map(\.id)
@@ -117,7 +121,7 @@ extension WaslaStore {
         } catch { show(error); return false }
         // The text now shows as the pending turn; it comes back to the box if the server refuses it.
         draft = ""
-        attachments = []
+        if !photos.isEmpty { attachments = [] }
         submit(request)
         return true
     }
@@ -385,8 +389,9 @@ extension WaslaStore {
                 if let failure = error as? WaslaError, case .signedOut = failure { signedOutByServer(); return }
                 failures += 1
                 if failures >= 6 {
-                    if epoch == sessionEpoch, screen == chatEpoch { show(error) }
-                    return
+                    if failures == 6, epoch == sessionEpoch, screen == chatEpoch { show(error) }
+                    // A reply that is still being written (on the computer it can take many minutes) stays followed.
+                    guard conversation?.working == true else { return }
                 }
                 do { try await Task.sleep(for: .seconds(min(2 * failures, 10))) } catch { return }
             }
@@ -401,7 +406,8 @@ extension WaslaStore {
 
     func chatSceneChanged(active: Bool) {
         if active {
-            if let id = conversation?.id { Task { await self.refreshConversation(id) } }
+            // Follow again even when this first read fails, so a long reply is not left behind.
+            if let id = conversation?.id { Task { await self.refreshConversation(id); self.watch() } }
             else { Task { await self.loadChatList() } }
             resumePending()
         } else {
@@ -478,7 +484,6 @@ struct ChatView: View {
     @AppStorage(CustomerText.technicalDetailsKey) private var technicalDetails = false
     @State private var listShown = false
     @State private var settingsShown = false
-    @State private var deviceShown = false
     @State private var screenShown = false
     @State private var approveConfirm = false
     @State private var dropConfirm = false
@@ -489,7 +494,7 @@ struct ChatView: View {
     private static let failureAnchor = "run-failure"
 
     private var visibleConversationID: String? {
-        guard !listShown, !settingsShown, !deviceShown, !screenShown, browsing == nil,
+        guard !listShown, !settingsShown, !screenShown, browsing == nil,
               !approveConfirm, !dropConfirm else { return nil }
         return store.conversation?.id
     }
@@ -506,11 +511,12 @@ struct ChatView: View {
         return (conversation?.messages.count ?? 0) * 1_000 + (conversation?.steps.count ?? 0) * 2 + (conversation?.waiting == true ? 1 : 0) + request * 100_000
     }
     private var canSend: Bool {
-        store.signedIn && !store.busy && !store.uploading && (!clean.isEmpty || !store.attachments.isEmpty) && WaslaStore.textFits(store.draft)
+        store.signedIn && !store.busy && !store.uploading && (!clean.isEmpty || !store.sendableAttachments.isEmpty) && WaslaStore.textFits(store.draft)
     }
     private var notice: String? {
         if let request = store.pending, request.phase == .unconfirmed { return "تحقّق من الطلب السابق قبل رسالة جديدة." }
         if store.conversation?.working == true, !clean.isEmpty { return "رسالتك تصل موحسن وهو يعمل، فيأخذها تصحيحًا للمهمة الجارية." }
+        if store.remoteChat { return "هذه المحادثة على الكمبيوتر، ولا يمكن إرفاق الصور فيها." }
         return nil
     }
     private var cardsLocked: Bool { store.busy }
@@ -542,8 +548,6 @@ struct ChatView: View {
                 openConversation(id)
             }
         }
-        .sheet(isPresented: $deviceShown) { DeviceChatView() }
-        .onChange(of: store.isOwner) { _, owner in if !owner { deviceShown = false } }
         .sheet(isPresented: $screenShown) { BrowserScreenView() }
         .sheet(item: $browsing) { SafariView(url: $0.url).ignoresSafeArea() }
         .confirmationDialog("ترك هذا الطلب؟", isPresented: $dropConfirm, titleVisibility: .visible) {
@@ -585,10 +589,6 @@ struct ChatView: View {
                 if typeSize.isAccessibilitySize { Spacer(minLength: 0) }
                 else { chatTitle.frame(maxWidth: .infinity) }
 
-                // The computer is the owner's only; the server refuses it to members.
-                if store.isOwner {
-                    barButton("desktopcomputer", label: "المحادثة على جهازي") { deviceShown = true }
-                }
                 barButton("gearshape", label: "الإعدادات") { settingsShown = true }
             }
             .padding(.horizontal, 12)
@@ -601,10 +601,13 @@ struct ChatView: View {
     }
 
     private var chatTitle: some View {
-        Text("موحسن")
-            .font(Forest.font(.headline, weight: .semibold))
-            .foregroundStyle(Forest.ink)
-            .accessibilityAddTraits(.isHeader)
+        VStack(spacing: 3) {
+            Text("موحسن")
+                .font(Forest.font(.headline, weight: .semibold))
+                .foregroundStyle(Forest.ink)
+                .accessibilityAddTraits(.isHeader)
+            if store.remoteChat { RemoteBadge() }
+        }
     }
 
     private func barButton(_ symbol: String, label: String, highlighted: Bool = false, action: @escaping () -> Void) -> some View {
@@ -634,7 +637,7 @@ struct ChatView: View {
             showComposer: !store.asking,
             notice: notice,
             tools: store.imagesAvailable ? AnyView(photoButton) : nil,
-            tray: store.attachments.isEmpty && !store.uploading ? nil : AnyView(AttachmentTray()),
+            tray: store.remoteChat || (store.attachments.isEmpty && !store.uploading) ? nil : AnyView(AttachmentTray()),
             onSend: { store.send() },
             onStop: { store.cancelRun() }
         ) {
@@ -667,7 +670,6 @@ struct ChatView: View {
         openingConversation = loadingID
         listShown = false
         settingsShown = false
-        deviceShown = false
         screenShown = false
         browsing = nil
         approveConfirm = false
@@ -706,6 +708,10 @@ struct ChatView: View {
         return conversation.messages.last { !$0.mine }?.id
     }
 
+    private var photosOff: Bool {
+        store.remoteChat || store.uploading || store.attachments.count >= WaslaStore.maxImages || store.busy
+    }
+
     private var photoButton: some View {
         PhotosPicker(selection: $picks, maxSelectionCount: max(1, WaslaStore.maxImages - store.attachments.count), matching: .images) {
             Image(systemName: "paperclip").font(.system(size: 17, weight: .semibold))
@@ -715,8 +721,8 @@ struct ChatView: View {
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
-        .disabled(store.uploading || store.attachments.count >= WaslaStore.maxImages || store.busy)
-        .opacity(store.uploading || store.attachments.count >= WaslaStore.maxImages || store.busy ? 0.62 : 1)
+        .disabled(photosOff)
+        .opacity(photosOff ? 0.62 : 1)
         .accessibilityLabel("إرفاق صورة")
     }
 
@@ -1371,15 +1377,16 @@ struct ConversationListView: View {
                     let title = item.title.isEmpty ? "محادثة" : item.title
                     let status = ChatStatus.title(item.status)
                     let selected = store.conversation?.id == item.id
+                    let spoken = item.remote ? "\(status)، \(RemoteBadge.title)" : status
                     Button {
                         dismiss()
                         onOpen(item.id)
                     } label: {
-                        row(title: title, status: status, selected: selected)
+                        row(title: title, status: status, selected: selected, remote: item.remote)
                     }
                     .buttonStyle(.plain)
                     .disabled(store.sending)
-                    .accessibilityLabel(title).accessibilityValue(status).accessibilityHint("فتح المحادثة")
+                    .accessibilityLabel(title).accessibilityValue(spoken).accessibilityHint("فتح المحادثة")
                     .accessibilityAddTraits(selected ? .isSelected : [])
                     .listRowInsets(EdgeInsets(top: 5, leading: 22, bottom: 5, trailing: 22))
                     .listRowBackground(Color.clear).listRowSeparator(.hidden)
@@ -1404,7 +1411,7 @@ struct ConversationListView: View {
         .environment(\.layoutDirection, .rightToLeft)
     }
 
-    private func row(title: String, status: String, selected: Bool) -> some View {
+    private func row(title: String, status: String, selected: Bool, remote: Bool) -> some View {
         HStack(spacing: 12) {
             Image(systemName: selected ? "bubble.left.and.bubble.right" : "text.bubble")
                 .font(.system(size: 16, weight: .medium)).frame(width: 40, height: 40)
@@ -1414,6 +1421,7 @@ struct ConversationListView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(Forest.font(.subheadline, weight: .semibold)).foregroundStyle(Forest.ink)
                 Text(status).font(Forest.font(.footnote)).foregroundStyle(selected ? Forest.accent : Forest.softText)
+                if remote { RemoteBadge() }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Image(systemName: "chevron.left").font(.system(size: 12, weight: .semibold)).foregroundStyle(Forest.softText)
@@ -1424,6 +1432,17 @@ struct ConversationListView: View {
         .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(selected ? Forest.accent : Forest.line).allowsHitTesting(false))
         .contentShape(Rectangle())
         .frame(maxWidth: 620).frame(maxWidth: .infinity)
+    }
+}
+
+/// Marks a conversation that runs on the computer. It is switched on from the Windows app, never from the phone.
+struct RemoteBadge: View {
+    static let title = "على الكمبيوتر"
+    var body: some View {
+        Text(Self.title).font(Forest.font(.caption2, weight: .semibold))
+            .padding(.horizontal, 8).padding(.vertical, 2)
+            .background(Forest.accentSoft, in: Capsule())
+            .foregroundStyle(Forest.accent)
     }
 }
 

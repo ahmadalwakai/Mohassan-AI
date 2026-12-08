@@ -140,7 +140,7 @@ final class CloudClient: @unchecked Sendable {
         return (cookie, user)
     }
 
-    /// Ends the session on the server; the server also revokes this session's Windows grants.
+    /// Ends the session on the server.
     func signOut() async {
         _ = try? await send("/api/auth/sign-out", method: "POST", body: Data("{}".utf8), timeout: 15)
     }

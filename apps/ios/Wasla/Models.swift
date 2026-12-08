@@ -2,12 +2,12 @@ import Foundation
 import Security
 
 // The phone is a client of the cloud server, like the web: it signs in with the owner's account and calls the
-// same /api routes through the web site's origin. Field names follow packages/contracts/src/command-chat.ts and
-// packages/windows/src/index.ts; unknown fields are ignored, so newer servers stay readable.
+// same /api routes through the web site's origin. Field names follow packages/contracts/src/command-chat.ts;
+// unknown fields are ignored, so newer servers stay readable.
 
 enum WaslaError: LocalizedError {
     case invalidAddress, invalidResponse, signedOut, invalidCredentials
-    /// `code` is the server's error code (`CHAT_REQUEST_IN_PROGRESS`, `WINDOWS_LOCAL_CONSENT_REQUIRED`…), when it sent one.
+    /// `code` is the server's error code (`CHAT_REQUEST_IN_PROGRESS`, `CHAT_REQUEST_KEY_REUSED`…), when it sent one.
     case storage(OSStatus), server(Int, String, code: String? = nil), message(String)
     var errorDescription: String? {
         switch self {
@@ -97,7 +97,7 @@ enum CloudDefaults {
 }
 
 /// The owner's web session: the cookie better-auth sets at sign-in, sent unchanged on every call.
-/// The server ties Windows grants to this exact cookie, so it is never rewritten or re-encoded.
+/// It is never rewritten or re-encoded.
 struct SessionCookie: Codable, Equatable {
     let name: String
     let value: String
@@ -283,7 +283,25 @@ struct ChatCapabilities: Decodable, Equatable {
         return names.isEmpty ? head : head + " ما يعمل الآن دون نموذج: " + names.joined(separator: "، ") + "."
     }
 }
-struct ChatSummary: Decodable, Identifiable { let id: String; let title: String; let status: String; let updatedAt: String }
+struct ChatSummary: Decodable, Identifiable {
+    let id: String
+    let title: String
+    let status: String
+    let updatedAt: String
+    /// Switched on from the Windows app: this conversation's work runs on the computer. Absent means false.
+    let remote: Bool
+
+    private enum CodingKeys: String, CodingKey { case id, title, status, updatedAt, remote }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        status = try container.decode(String.self, forKey: .status)
+        updatedAt = try container.decode(String.self, forKey: .updatedAt)
+        remote = (try? container.decode(Bool.self, forKey: .remote)) ?? false
+    }
+}
 struct ChatList: Decodable {
     let conversations: [ChatSummary]
     let capabilities: ChatCapabilities?
@@ -307,12 +325,14 @@ struct ChatConversation: Decodable, Identifiable {
     /// A mark of this view; `?since=<version>&wait=<ms>` answers once it changes. Absent from older servers.
     let version: String?
     let olderMessages: Int?
+    /// Switched on from the Windows app: this conversation's work runs on the computer. Absent means false.
+    let remote: Bool
     var monitorProposal: MonitorCard?
     var monitors: [MonitorCard]?
 
     private enum CodingKeys: String, CodingKey {
         case id, title, status, updatedAt, messages, question, approval, secure, browser, progress, steps, error
-        case capabilities, version, olderMessages, monitorProposal, monitors
+        case capabilities, version, olderMessages, remote, monitorProposal, monitors
     }
 
     init(from decoder: Decoder) throws {
@@ -332,6 +352,7 @@ struct ChatConversation: Decodable, Identifiable {
         capabilities = try container.decodeIfPresent(ChatCapabilities.self, forKey: .capabilities)
         version = try container.decodeIfPresent(String.self, forKey: .version)
         olderMessages = try container.decodeIfPresent(Int.self, forKey: .olderMessages)
+        remote = (try? container.decode(Bool.self, forKey: .remote)) ?? false
         monitorProposal = try? container.decode(MonitorCard.self, forKey: .monitorProposal)
         monitors = try? container.decodeMonitorCards(forKey: .monitors)
     }
@@ -470,76 +491,6 @@ enum FieldAnswers {
     static func ready(_ answers: [String]) -> Bool {
         !answers.isEmpty && answers.allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } && length(answers) <= limit
     }
-}
-
-// MARK: - The owner's PC agent (/api/pc-agent)
-// apps/server/src/pc-agent.ts: the server only relays; the model is called and the commands run on the owner's PC.
-// Statuses stay strings and everything not needed to show a request is optional, so a newer server stays readable.
-
-struct PcAgentDevice: Decodable, Equatable {
-    let name: String?
-    let online: Bool?
-}
-struct PcAgentStep: Decodable, Equatable {
-    let command: String
-    /// nil: still running, or ended without an exit code (stopped or timed out).
-    let exitCode: Int?
-    let output: String?
-    let timedOut: Bool?
-}
-struct PcAgentRequest: Decodable, Equatable, Identifiable {
-    let id: String
-    let text: String
-    let status: String
-    let answer: String?
-    let stepCount: Int?
-    /// Only the single-request reads carry the commands.
-    let steps: [PcAgentStep]?
-
-    var running: Bool { status == "running" }
-    var active: Bool { status == "queued" || running }
-    var title: String {
-        switch status {
-        case "queued": return "بانتظار الكمبيوتر"
-        case "running": return "يعمل الآن"
-        case "done": return "اكتمل"
-        case "failed": return "تعذّر الإكمال"
-        case "stopped": return "أُوقف"
-        case "expired": return "انتهت المهلة"
-        default: return "حالة غير معروفة"
-        }
-    }
-}
-/// What the screen says about the PC, in this order of precedence.
-enum PcAgentPhase: Equatable { case unavailable, notSetUp, off, away, working, ready }
-struct PcAgentStatus: Decodable, Equatable {
-    let available: Bool?
-    var on: Bool
-    let device: PcAgentDevice?
-    /// Newest first.
-    var requests: [PcAgentRequest]
-
-    var phase: PcAgentPhase {
-        if available == false { return .unavailable }
-        guard let device else { return .notSetUp }
-        if !on { return .off }
-        if device.online != true { return .away }
-        return requests.contains(where: { $0.active }) ? .working : .ready
-    }
-    /// The request the screen opens: the one the owner chose, else the running one, else the newest.
-    func focus(_ chosen: String?) -> String? {
-        if let chosen, requests.contains(where: { $0.id == chosen }) { return chosen }
-        return (requests.first(where: { $0.running }) ?? requests.first)?.id
-    }
-}
-struct PcAgentSwitch: Codable { let on: Bool }
-/// The server runs one request per id: sending the very same id and text again never runs it twice.
-/// The server refuses any other field.
-struct PcAgentSubmit: Encodable, Equatable {
-    /// PC_AGENT_LIMITS.request, counted as the server counts it (UTF-16 units).
-    static let limit = 4_000
-    let id: String
-    let text: String
 }
 
 // MARK: - Reply text: the web's Markdown subset (apps/web/components/markdown.tsx)

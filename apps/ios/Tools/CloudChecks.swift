@@ -235,19 +235,12 @@ enum CloudChecks {
         try check(CustomerText.message("الرسالة تتجاوز ٤٬٠٠٠ حرف. اختصرها قبل الإرسال.", technical: false) == "الرسالة تتجاوز ٤٬٠٠٠ حرف. اختصرها قبل الإرسال.", "the app's own Arabic sentence with numbers stays")
         try check(CustomerText.message("طلب\nبقي نصك في الصندوق.", technical: false) == "طلب\nبقي نصك في الصندوق.", "a two-line refusal keeps its lines")
 
-        // 12. The owner's PC agent: decoding tolerates new fields, and a request goes with its own id only.
-        func pcStatus(_ json: String) throws -> PcAgentStatus { try JSONDecoder().decode(PcAgentStatus.self, from: Data(json.utf8)) }
-        let pcEmpty = try pcStatus(#"{"available":true,"on":false,"device":null,"requests":[],"later":1}"#)
-        try check(pcEmpty.phase == .notSetUp && pcEmpty.focus(nil) == nil, "no PC set up yet")
-        try check(try pcStatus(#"{"available":false,"on":false,"device":null,"requests":[]}"#).phase == .unavailable, "the link is off on the server")
-        try check(try pcStatus(#"{"on":false,"device":{"id":"d","name":"PC","online":true,"lastSeenAt":null},"requests":[]}"#).phase == .off, "the switch is off")
-        try check(try pcStatus(#"{"on":true,"device":{"name":"PC","online":false},"requests":[]}"#).phase == .away, "the PC is away")
-        try check(try pcStatus(#"{"on":true,"device":{"name":"PC","online":true},"requests":[]}"#).phase == .ready, "the PC is ready")
-        let pcBusy = try pcStatus(#"{"on":true,"device":{"online":true},"requests":[{"id":"b","text":"2","status":"queued","answer":null},{"id":"a","text":"1","status":"running","stepCount":1,"startedAt":null}]}"#)
-        try check(pcBusy.phase == .working && pcBusy.focus(nil) == "a" && pcBusy.focus("b") == "b" && pcBusy.focus("gone") == "a", "the running request opens unless another is chosen")
-        let pcDetail = try JSONDecoder().decode(PcAgentRequest.self, from: Data(#"{"id":"a","text":"1","status":"stopped","answer":"أوقفت الطلب.","steps":[{"command":"dir","exitCode":null,"output":"","timedOut":false,"startedAt":"2026-12-08T10:00:00.000Z","extra":true}]}"#.utf8))
-        try check(pcDetail.steps?.first?.command == "dir" && pcDetail.steps?.first?.exitCode == nil && !pcDetail.active && pcDetail.title == "أُوقف", "a stopped request keeps its commands")
-        try check(String(data: try sorted(PcAgentSubmit(id: "x", text: "y")), encoding: .utf8) == #"{"id":"x","text":"y"}"#, "a PC request sends its id and text only")
+        // 12. A conversation switched on from the Windows app carries `remote: true`; absent, as from older servers, means false.
+        try check(!created.remote && list.conversations.allSatisfy { !$0.remote }, "without the field no conversation is on the computer")
+        let remoteList = try JSONDecoder().decode(ChatList.self, from: Data(#"{"conversations":[{"id":"a","title":"1","status":"running","updatedAt":"u","remote":true},{"id":"b","title":"2","status":"idle","updatedAt":"u"},{"id":"c","title":"3","status":"idle","updatedAt":"u","remote":null}]}"#.utf8))
+        try check(remoteList.conversations.map(\.remote) == [true, false, false], "the list marks only the conversations on the computer")
+        let remoteDetail = try JSONDecoder().decode(ChatConversation.self, from: Data(#"{"id":"a","title":"1","status":"running","updatedAt":"u","messages":[],"steps":[],"progress":"p","remote":true}"#.utf8))
+        try check(remoteDetail.remote && remoteDetail.working && remoteDetail.progress == "p", "a reply running on the computer shows its progress")
 
         print("cloud checks passed: \(checks)")
     }

@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// The phone's whole state. It is a client of the cloud server, like the web: the server owns the conversations,
-/// the brain, the request keys and the Windows grants; the phone shows them and sends the owner's taps.
+/// the brain and the request keys; the phone shows them and sends the owner's taps.
 @MainActor
 final class WaslaStore: ObservableObject {
     enum Account: Equatable { case loading, signedOut, signedIn }
@@ -52,9 +52,6 @@ final class WaslaStore: ObservableObject {
     @Published private(set) var monitorActionIDs: Set<String> = []
     @Published private(set) var monitorActionProblems: [String: String] = [:]
     private var monitorListRevision = 0
-
-    /// The owner's PC agent screen. Logic below.
-    @Published var pc = PcAgentState()
 
     private let defaults = UserDefaults.standard
     private let emailKey = "mohassan.account.email"
@@ -157,7 +154,6 @@ final class WaslaStore: ObservableObject {
         monitorListCapability = false
         accountMonitors = nil; monitorListLoading = false; monitorListProblem = nil
         monitorActionIDs = []; monitorActionProblems = [:]
-        pc = PcAgentState()
         pending = nil; savePending(); sending = false; secureBusy = false
         attachments = []; uploading = false; images = [:]; draft = ""
         defaults.removeObject(forKey: emailKey)
@@ -306,223 +302,5 @@ extension WaslaStore {
             return MonitorDecision.errorText(status: status, code: code, action: action)
         }
         return MonitorDecision.errorText(status: 0, code: nil, action: action)
-    }
-}
-
-// MARK: - The owner's PC agent
-
-/// Everything the computer screen holds. Signing out replaces it with an empty one.
-struct PcAgentState {
-    var status: PcAgentStatus?
-    /// The opened request with its commands.
-    var detail: PcAgentRequest?
-    var chosenID: String?
-    var draft = ""
-    /// A request whose arrival is not confirmed yet. It keeps its id, so sending it again cannot run it twice.
-    var pending: PcAgentSubmit?
-    var sending = false
-    var stopping = false
-    /// Stop was tapped while a request was still on its way, so it is posted once more after delivery.
-    var stopAfterSend = false
-    /// The switch position being saved.
-    var switching: Bool?
-    /// Why the last read failed; the last known state stays on screen.
-    var readProblem: String?
-    /// Why the last tap failed.
-    var actionProblem: String?
-    /// Bumped by every change this phone makes, so a read that started before it is dropped.
-    var revision = 0
-
-    var focusID: String? { status?.focus(chosenID) }
-    var hasWork: Bool { sending || pending != nil || (status?.requests.contains(where: { $0.active }) ?? false) }
-}
-
-extension WaslaStore {
-    /// Runs while the computer screen is visible and the app is in front; leaving either cancels it.
-    func watchPcAgent() async {
-        while !Task.isCancelled, signedIn, isOwner, foreground {
-            await refreshPcAgent()
-            do { try await Task.sleep(for: .seconds(pc.hasWork ? 2 : 5)) } catch { return }
-        }
-    }
-
-    func refreshPcAgent() async {
-        guard let client, signedIn, isOwner else { return }
-        let epoch = sessionEpoch
-        let revision = pc.revision
-        do {
-            let status: PcAgentStatus = try await client.get("/api/pc-agent")
-            guard !Task.isCancelled, epoch == sessionEpoch, revision == pc.revision else { return }
-            if pc.status != status { pc.status = status }
-            // The list shows a request whose reply was lost: it arrived.
-            if !pc.sending, let pending = pc.pending, let found = status.requests.first(where: { $0.id == pending.id }) {
-                acceptPcRequest(found)
-                return
-            }
-            if let id = pc.focusID, UUID(uuidString: id) != nil {
-                let detail: PcAgentRequest = try await client.get("/api/pc-agent/requests/\(id)")
-                guard !Task.isCancelled, epoch == sessionEpoch, revision == pc.revision, pc.focusID == id else { return }
-                if pc.detail != detail { pc.detail = detail }
-            }
-            if pc.readProblem != nil { pc.readProblem = nil }
-        } catch {
-            guard !Task.isCancelled, epoch == sessionEpoch, revision == pc.revision else { return }
-            if let failure = error as? WaslaError, case .signedOut = failure { show(failure); return }
-            pc.readProblem = pcErrorText(error)
-        }
-    }
-
-    func choosePcRequest(_ id: String) {
-        pc.chosenID = id
-        pc.revision += 1
-        Task { await self.refreshPcAgent() }
-    }
-
-    func setPcAgent(on: Bool) {
-        guard let client, isOwner, pc.switching == nil else { return }
-        pc.switching = on
-        pc.actionProblem = nil
-        pc.revision += 1
-        let epoch = sessionEpoch
-        Task {
-            guard epoch == self.sessionEpoch else { return }
-            do {
-                let reply: PcAgentSwitch = try await client.post("/api/pc-agent", body: PcAgentSwitch(on: on))
-                guard epoch == self.sessionEpoch else { return }
-                self.pc.revision += 1
-                self.pc.status?.on = reply.on
-                // Turning it off stops everything on the server; an unconfirmed request must not be sent later.
-                if !reply.on, !self.pc.sending { self.pc.pending = nil }
-            } catch {
-                guard epoch == self.sessionEpoch else { return }
-                self.pcActionFailed(error)
-            }
-            guard epoch == self.sessionEpoch else { return }
-            self.pc.switching = nil
-            await self.refreshPcAgent()
-        }
-    }
-
-    func sendPcRequest() {
-        let text = pc.draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard isOwner, pc.pending == nil, !pc.sending, !text.isEmpty, text.utf16.count <= PcAgentSubmit.limit else { return }
-        pc.pending = PcAgentSubmit(id: UUID().uuidString.lowercased(), text: text)
-        deliverPcRequest(again: false)
-    }
-
-    /// The same id and text as the first time.
-    func resendPcRequest() { deliverPcRequest(again: true) }
-
-    /// Forgets an unconfirmed request; its text stays in the box.
-    func dropPcRequest() {
-        guard !pc.sending else { return }
-        pc.pending = nil
-        pc.actionProblem = nil
-    }
-
-    private func deliverPcRequest(again: Bool) {
-        guard let client, isOwner, let request = pc.pending, !pc.sending else { return }
-        pc.sending = true
-        pc.actionProblem = nil
-        pc.revision += 1
-        let epoch = sessionEpoch
-        Task {
-            guard epoch == self.sessionEpoch else { return }
-            do {
-                let reply: PcAgentRequest = try await client.post("/api/pc-agent/requests", body: request)
-                guard epoch == self.sessionEpoch else { return }
-                self.acceptPcRequest(reply)
-            } catch {
-                guard epoch == self.sessionEpoch else { return }
-                switch SendOutcome.of(error) {
-                case .signedOut:
-                    self.show(error)
-                case .notDone:
-                    guard again else {
-                        self.pc.pending = nil
-                        self.pcActionFailed(error)
-                        break
-                    }
-                    // A refused resend does not say what happened to the first send (the server checks the switch
-                    // before the id), so read the request itself.
-                    do {
-                        let found: PcAgentRequest = try await client.get("/api/pc-agent/requests/\(request.id)")
-                        guard epoch == self.sessionEpoch else { return }
-                        self.acceptPcRequest(found)
-                    } catch let lookup {
-                        guard epoch == self.sessionEpoch else { return }
-                        if let failure = lookup as? WaslaError, case .server(404, _, _) = failure { self.pc.pending = nil }
-                        self.pcActionFailed(error)
-                    }
-                case .inProgress, .unknown:
-                    self.pc.actionProblem = "لم يتأكد وصول الطلب. أعد إرساله، ولن يُنفّذ مرتين."
-                }
-            }
-            guard epoch == self.sessionEpoch else { return }
-            if self.pc.stopAfterSend {
-                // The first Stop may have reached the server before this request did.
-                self.pc.stopAfterSend = false
-                do {
-                    _ = try await client.send("/api/pc-agent/stop", method: "POST", body: Data("{}".utf8))
-                    guard epoch == self.sessionEpoch else { return }
-                    self.pc.pending = nil
-                } catch {
-                    guard epoch == self.sessionEpoch else { return }
-                    self.pcActionFailed(error)
-                }
-                self.pc.revision += 1
-            }
-            self.pc.sending = false
-            await self.refreshPcAgent()
-        }
-    }
-
-    private func acceptPcRequest(_ request: PcAgentRequest) {
-        pc.revision += 1
-        pc.sending = false
-        pc.pending = nil
-        pc.draft = ""
-        pc.actionProblem = nil
-        pc.chosenID = request.id
-        if request.steps != nil { pc.detail = request }
-        if pc.status?.requests.contains(where: { $0.id == request.id }) == false { pc.status?.requests.insert(request, at: 0) }
-    }
-
-    /// Stops the running request and everything waiting.
-    func stopPcAgent() {
-        guard let client, isOwner, !pc.stopping else { return }
-        pc.stopping = true
-        if pc.sending { pc.stopAfterSend = true }
-        pc.actionProblem = nil
-        pc.revision += 1
-        let epoch = sessionEpoch
-        Task {
-            guard epoch == self.sessionEpoch else { return }
-            do {
-                _ = try await client.send("/api/pc-agent/stop", method: "POST", body: Data("{}".utf8))
-                guard epoch == self.sessionEpoch else { return }
-                self.pc.revision += 1
-                if !self.pc.sending { self.pc.pending = nil }
-            } catch {
-                guard epoch == self.sessionEpoch else { return }
-                self.pcActionFailed(error)
-            }
-            guard epoch == self.sessionEpoch else { return }
-            self.pc.stopping = false
-            await self.refreshPcAgent()
-        }
-    }
-
-    private func pcActionFailed(_ error: Error) {
-        if let failure = error as? WaslaError, case .signedOut = failure { show(failure); return }
-        pc.actionProblem = pcErrorText(error)
-    }
-
-    private func pcErrorText(_ error: Error) -> String {
-        if error is URLError { return "تعذّر الوصول إلى الخادم. تحقق من اتصال الهاتف بالإنترنت." }
-        if let failure = error as? WaslaError, case .server(404, _, let code) = failure, code?.hasPrefix("PC_AGENT_") != true {
-            return "الخادم لا يدعم هذه الميزة بعد."
-        }
-        return (error as? WaslaError)?.errorDescription ?? "وصل رد غير متوقع من الخادم."
     }
 }
