@@ -103,6 +103,7 @@ enum CloudChecks {
         let invalid = try responseBody("error-invalid-body")
         if case .notDone = SendOutcome.of(ServerFault.error(status: invalid.status, data: invalid.data)) { checks += 1 } else { throw CheckFailure(description: "FAILED: a refused body means nothing happened") }
         try check(SendOutcome.of(WaslaError.server(409, "running", code: "CHAT_REQUEST_IN_PROGRESS")) == .inProgress("running"), "the same key still running waits")
+        try check(SendOutcome.of(WaslaError.server(409, "busy", code: "CHAT_BUSY")) == .notDone("busy"), "a busy conversation refused it, so the text returns")
         try check(SendOutcome.of(WaslaError.server(503, "down", code: "SERVICE_UNAVAILABLE")) == .unknown("down"), "a 503 may have happened")
         try check(SendOutcome.of(WaslaError.server(429, "slow", code: nil)) == .notDone("slow"), "a rate limit refused it")
         try check(SendOutcome.of(WaslaError.signedOut) == .signedOut, "a lost session is its own outcome")

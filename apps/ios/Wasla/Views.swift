@@ -106,7 +106,8 @@ struct ChatScrollRequest: Equatable {
 }
 
 /// A thread that scrolls under a composer pinned above the keyboard. Sending clears focus, so the keyboard closes;
-/// dragging the thread closes it too. While Mohassan works, an empty box shows «stop» and a typed one shows «send».
+/// dragging the thread closes it too. While Mohassan works, an empty box shows «stop» and a typed one shows «send»,
+/// unless `stopStays`: then «stop» stays and the typed text waits in the box.
 struct ChatScaffold<Thread: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focused: Bool
@@ -125,19 +126,22 @@ struct ChatScaffold<Thread: View>: View {
     var tools: AnyView? = nil
     /// A row above the box (the photos waiting to go).
     var tray: AnyView? = nil
+    /// The running work takes no new message.
+    var stopStays = false
     let onSend: () -> Bool
     var onStop: (() -> Void)? = nil
     let thread: Thread
 
     init(draft: Binding<String>, placeholder: String, tooLong: Bool, canSend: Bool, working: Bool, sending: Bool, scrollKey: Int,
          scrollRequest: ChatScrollRequest? = nil, showComposer: Bool = true,
-         notice: String? = nil, tools: AnyView? = nil, tray: AnyView? = nil, onSend: @escaping () -> Bool, onStop: (() -> Void)? = nil,
+         notice: String? = nil, tools: AnyView? = nil, tray: AnyView? = nil, stopStays: Bool = false,
+         onSend: @escaping () -> Bool, onStop: (() -> Void)? = nil,
          @ViewBuilder thread: () -> Thread) {
         _draft = draft
         self.placeholder = placeholder; self.tooLong = tooLong; self.canSend = canSend; self.working = working
         self.sending = sending
         self.scrollKey = scrollKey; self.scrollRequest = scrollRequest; self.showComposer = showComposer; self.notice = notice; self.tools = tools; self.tray = tray
-        self.onSend = onSend; self.onStop = onStop
+        self.stopStays = stopStays; self.onSend = onSend; self.onStop = onStop
         self.thread = thread()
     }
 
@@ -201,7 +205,7 @@ struct ChatScaffold<Thread: View>: View {
                     .padding(.horizontal, 4)
                     .frame(minHeight: 44)
                     .accessibilityLabel("نص الرسالة")
-                if working, empty, let onStop {
+                if working, empty || stopStays, let onStop {
                     Button(action: onStop) {
                         composerIcon("stop.fill", foreground: Forest.ink, background: Forest.soft)
                     }

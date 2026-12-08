@@ -15,6 +15,8 @@ extension WaslaStore {
     var busy: Bool { sending || pending != nil }
     /// The open conversation runs on the computer; the server refuses images there.
     var remoteChat: Bool { conversation?.remote == true }
+    /// Work is running on the computer: the server refuses a new message until it ends or is stopped.
+    var remoteBusy: Bool { remoteChat && conversation?.working == true }
     /// The photos the next message takes. In a conversation on the computer they stay behind for another chat.
     var sendableAttachments: [ChatAttachment] { remoteChat ? [] : attachments }
 
@@ -101,12 +103,12 @@ extension WaslaStore {
     // MARK: Changing requests, each with its own key
 
     /// Sends the composer's text and photos: a new conversation, or a message in the open one. While Mohassan works,
-    /// the server takes a message as a correction of the running task.
+    /// the server takes a message as a correction of the running task; work on the computer takes none.
     @discardableResult
     func send() -> Bool {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let photos = sendableAttachments
-        guard signedIn, !busy, !uploading, !asking, !text.isEmpty || !photos.isEmpty else { return false }
+        guard signedIn, !busy, !uploading, !asking, !remoteBusy, !text.isEmpty || !photos.isEmpty else { return false }
         guard Self.textFits(text) else { errorMessage = "الرسالة تتجاوز ٤٬٠٠٠ حرف. اختصرها قبل الإرسال."; return false }
         let ids: [String]? = photos.isEmpty ? nil : photos.map(\.id)
         let request: PendingRequest
@@ -244,7 +246,9 @@ extension WaslaStore {
                         return
                     case .notDone(let reason):
                         self.sending = false
-                        await self.refused(current, reason: reason)
+                        var running = false
+                        if let failure = error as? WaslaError, case .server(_, _, let code) = failure { running = code == "CHAT_BUSY" }
+                        await self.refused(current, reason: reason, running: running)
                         return
                     case .inProgress(let reason), .unknown(let reason):
                         current.attempts += 1
@@ -280,12 +284,13 @@ extension WaslaStore {
     }
 
     /// The server refused the request, so nothing happened: the text and photos return to the box.
-    private func refused(_ request: PendingRequest, reason: String) async {
+    private func refused(_ request: PendingRequest, reason: String, running: Bool) async {
         settle(request.key)
         handBack(request)
         errorMessage = request.fromComposer ? reason + "\nبقي نصك في الصندوق." : reason
-        // A refused answer or approval usually means the card changed: show the current one.
-        if !request.fromComposer, let id = request.conversationId, conversation?.id == id { await refreshConversation(id) }
+        // A refused answer or approval usually means the card changed: show the current one. CHAT_BUSY means work or
+        // a card is open that the screen may not show yet: read it, so its stop button or card appears.
+        if !request.fromComposer || running, let id = request.conversationId, conversation?.id == id { await refreshConversation(id) }
     }
 
     /// Puts a request's text and photos back where the owner left them, keeping anything added since.
@@ -511,11 +516,12 @@ struct ChatView: View {
         return (conversation?.messages.count ?? 0) * 1_000 + (conversation?.steps.count ?? 0) * 2 + (conversation?.waiting == true ? 1 : 0) + request * 100_000
     }
     private var canSend: Bool {
-        store.signedIn && !store.busy && !store.uploading && (!clean.isEmpty || !store.sendableAttachments.isEmpty) && WaslaStore.textFits(store.draft)
+        store.signedIn && !store.busy && !store.uploading && !store.remoteBusy && (!clean.isEmpty || !store.sendableAttachments.isEmpty) && WaslaStore.textFits(store.draft)
     }
     private var notice: String? {
         if let request = store.pending, request.phase == .unconfirmed { return "تحقّق من الطلب السابق قبل رسالة جديدة." }
-        if store.conversation?.working == true, !clean.isEmpty { return "رسالتك تصل موحسن وهو يعمل، فيأخذها تصحيحًا للمهمة الجارية." }
+        if store.remoteBusy, !clean.isEmpty { return "يبقى نصك هنا. أرسله بعد انتهاء العمل، أو أوقفه أولًا." }
+        if store.conversation?.working == true, !store.remoteChat, !clean.isEmpty { return "رسالتك تصل موحسن وهو يعمل، فيأخذها تصحيحًا للمهمة الجارية." }
         if store.remoteChat { return "هذه المحادثة على الكمبيوتر، ولا يمكن إرفاق الصور فيها." }
         return nil
     }
@@ -638,6 +644,7 @@ struct ChatView: View {
             notice: notice,
             tools: store.imagesAvailable ? AnyView(photoButton) : nil,
             tray: store.remoteChat || (store.attachments.isEmpty && !store.uploading) ? nil : AnyView(AttachmentTray()),
+            stopStays: store.remoteBusy,
             onSend: { store.send() },
             onStop: { store.cancelRun() }
         ) {
