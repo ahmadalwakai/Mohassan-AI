@@ -322,6 +322,8 @@ struct PcAgentState {
     var pending: PcAgentSubmit?
     var sending = false
     var stopping = false
+    /// Stop was tapped while a request was still on its way, so it is posted once more after delivery.
+    var stopAfterSend = false
     /// The switch position being saved.
     var switching: Bool?
     /// Why the last read failed; the last known state stays on screen.
@@ -457,6 +459,19 @@ extension WaslaStore {
                 }
             }
             guard epoch == self.sessionEpoch else { return }
+            if self.pc.stopAfterSend {
+                // The first Stop may have reached the server before this request did.
+                self.pc.stopAfterSend = false
+                do {
+                    _ = try await client.send("/api/pc-agent/stop", method: "POST", body: Data("{}".utf8))
+                    guard epoch == self.sessionEpoch else { return }
+                    self.pc.pending = nil
+                } catch {
+                    guard epoch == self.sessionEpoch else { return }
+                    self.pcActionFailed(error)
+                }
+                self.pc.revision += 1
+            }
             self.pc.sending = false
             await self.refreshPcAgent()
         }
@@ -477,6 +492,7 @@ extension WaslaStore {
     func stopPcAgent() {
         guard let client, isOwner, !pc.stopping else { return }
         pc.stopping = true
+        if pc.sending { pc.stopAfterSend = true }
         pc.actionProblem = nil
         pc.revision += 1
         let epoch = sessionEpoch

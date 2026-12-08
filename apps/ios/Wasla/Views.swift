@@ -1116,6 +1116,7 @@ struct DeviceChatView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage(CustomerText.technicalDetailsKey) private var technicalDetails = false
     @FocusState private var focused: Bool
+    @State private var dropConfirm = false
 
     private var text: String { store.pc.draft.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var tooLong: Bool { text.utf16.count > PcAgentSubmit.limit }
@@ -1239,7 +1240,13 @@ struct DeviceChatView: View {
             } else if store.pc.pending != nil {
                 note("لم يتأكد وصول هذا الطلب. إعادة إرساله لا تنفّذه مرتين.")
                 Button("أعد الإرسال") { store.resendPcRequest() }.buttonStyle(ForestButton())
-                Button("اتركه") { store.dropPcRequest() }.buttonStyle(ForestButton(prominent: false))
+                Button("اتركه") { dropConfirm = true }.buttonStyle(ForestButton(prominent: false))
+                    .confirmationDialog("ترك هذا الطلب؟", isPresented: $dropConfirm, titleVisibility: .visible) {
+                        Button("اتركه", role: .destructive) { store.dropPcRequest() }
+                        Button("إلغاء", role: .cancel) {}
+                    } message: {
+                        Text("قد يكون وصل إلى الكمبيوتر. إرساله من جديد قد ينفّذه مرتين.")
+                    }
             } else {
                 Button("أرسل إلى الكمبيوتر") {
                     focused = false
